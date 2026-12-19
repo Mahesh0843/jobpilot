@@ -43,9 +43,17 @@ export interface ResumeFile {
 
 export interface Settings {
   autofillOnOpen: boolean;
+  backendUrl: string;
+  backendToken: string;
+  useLlm: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { autofillOnOpen: true };
+export const DEFAULT_SETTINGS: Settings = {
+  autofillOnOpen: true,
+  backendUrl: "http://127.0.0.1:8765",
+  backendToken: "",
+  useLlm: false,
+};
 
 export function emptyProfile(): Profile {
   return {

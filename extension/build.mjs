@@ -25,7 +25,7 @@ const manifest = {
   version: "0.1.0",
   description: "Autofills job application forms from your local profile. Never submits. You review and click Submit.",
   permissions: ["storage", "activeTab", "scripting", "unlimitedStorage"],
-  host_permissions: matches,
+  host_permissions: [...matches, "http://127.0.0.1:8765/*"],
   background: { service_worker: "background.js" },
   action: { default_title: "JobPilot: fill this page" },
   options_ui: { page: "options.html", open_in_tab: true },

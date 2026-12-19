@@ -16,6 +16,8 @@
   #status{margin-left:8px;color:#16a34a}
   pre{background:#f3f4f6;padding:8px;border-radius:6px;max-height:200px;overflow:auto;font-size:12px}
   .note{background:#fef3c7;border-radius:6px;padding:8px;margin:10px 0}
+  .check{outline:2px solid #d97706;outline-offset:1px}
+  #warnings ul{margin:8px 0;padding-left:20px;color:#92400e}
 </style>
 </head>
 <body>
@@ -42,10 +44,27 @@
   <div><label>Website URL</label><input data-path="extensions.website"></div>
 </div>
 
-<h2>Work</h2>
+<h2>Import from your resume</h2>
+<div class="note" style="background:#e0f2fe">
+  Needs the local JobPilot backend running on your computer (see README). Your resume is sent only to <code>127.0.0.1</code>, never to the internet.
+  Parsing gives you a <b>draft</b>: nothing is saved until you review it and click Save.
+</div>
 <div class="row">
-  <div><label>Current company</label><input data-path="work.0.name"></div>
-  <div><label>Current job title</label><input data-path="work.0.position"></div>
+  <div><label>Backend address</label><input id="backendUrl" placeholder="http://127.0.0.1:8765"></div>
+  <div><label>Backend token <small>(from <code>~/.jobpilot/token</code>)</small></label><input id="backendToken" type="password" autocomplete="off"></div>
+</div>
+<label style="font-weight:400"><input type="checkbox" id="useLlm" style="width:auto"> Also use a local AI model (Ollama) to fill gaps. Slower; needs Ollama installed. Anything it adds must appear in your resume.</label>
+<button class="primary" id="parse">Parse my resume into the form</button><span id="parseStatus" style="margin-left:8px"></span>
+<div id="warnings"></div>
+
+<h2>Work</h2>
+<label>Work history <small>(one job per line: <code>Position | Company | Start | End</code>; leave End blank if current; <b>first line = current / most recent</b>)</small></label>
+<textarea id="workText" rows="4" placeholder="Backend Engineer | Acme Tech | 2021-06 |"></textarea>
+<label>Education <small>(<code>Degree | Field | Institution | Year | Score</code>)</small></label>
+<textarea id="eduText" rows="3" placeholder="B.Tech | Computer Science | JNTU Hyderabad | 2021 | 8.2"></textarea>
+<label>Skills <small>(comma-separated)</small></label>
+<textarea id="skillsText" rows="2" placeholder="Java, Python, Spring Boot"></textarea>
+<div class="row">
   <div><label>Total years of experience</label><input data-path="extensions.yearsExperience" placeholder="e.g. 4 or 4.5"></div>
   <div><label>Notice period (days)</label><input data-path="extensions.noticePeriodDays" type="number" min="0"></div>
   <div><label>Current CTC <small>(typed exactly as you want it entered)</small></label><input data-path="extensions.currentCTC" placeholder="e.g. 18 LPA"></div>
