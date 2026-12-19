@@ -317,6 +317,19 @@ Your brief suggested Playwright with a visible browser. I recommend against it f
 4. **Abstain.** On failure or `unanswerable`, return an empty value with `flagged=true` and the reason. The field stays blank and red. Nothing is guessed.
 5. **Never LLM-generated:** salary/CTC, notice period, work authorization, EEO, legal attestations, dates of birth, government IDs.
 
+### 6.5 Login and account friction (added 2026-12-19)
+
+Problem: many ATS sites want "Sign in with Google" or a new account before you can apply. The hard rule stands: the tool never bypasses or automates a login. The goal is to cut the number of logins and make the remaining ones take seconds.
+
+1. **Prefer no-account ATS.** Greenhouse, Lever and Ashby need no account. The queue ranks these first and shows an "Account required" badge on Workday, iCIMS and company portals, so you can do those in one sitting.
+2. **Detect the login wall and hand over cleanly.** The extension recognizes sign-in, sign-up and Google-OAuth pages and shows "Your turn: sign in". It highlights the right button but does not click it. When you return to the form, it resumes the fill by itself.
+3. **Make "Sign in with Google" one click.** Because the extension runs in your real Chrome, you stay signed in to Google, so the account chooser needs one click and no password. Use one dedicated job-search Google account and email for every site.
+4. **Fill sign-up forms, not secrets.** On a create-account page, the extension fills name and email (from your profile). Passwords go through Chrome's password manager or a passkey, and **JobPilot never stores or generates site passwords**. This avoids a second store of credentials.
+5. **One-time account setup per Workday tenant.** Workday needs a separate account per employer. The tracker remembers which tenants you already have an account on (domain only, never credentials), and the queue groups first-time tenants into an "Account setup" batch you do once.
+6. **Skip-and-return.** If a job needs a login you don't want to do now, mark it "later". It stays in the queue and doesn't block the others.
+
+Not planned: storing site passwords, auto-clicking OAuth buttons, headless logins, or any CAPTCHA/2FA bypass.
+
 ---
 
 ## 7. Job discovery strategy
