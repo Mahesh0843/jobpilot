@@ -439,11 +439,33 @@ You'll have something useful after M2 + M3 (~65–90 h, roughly 7–9 weeks at 1
 
 Even the heavy case fits inside your $5–10 budget, with room for retries. Levers if it grows: cache the static profile prefix (provider prompt caching), prefilter jobs with rules before any LLM call, and use the cheapest model for field-mapping fallbacks.
 
+
+### 10.1 Free-only LLM strategy (added 2026-12-19)
+
+Constraint: no paid API. Total budget is $0.
+
+**Default: a local model through Ollama.** It is free with no usage limits, works offline, and your resume never leaves your laptop. It fits the local-first design. LangChain's Ollama integration supports JSON-schema structured output, so the answer graph in 6.4 works unchanged. A small instruct model (roughly 7-8B parameters, for example a Qwen, Llama or Gemma variant) is the target; I'll pick and test one at M1 once I know your hardware.
+
+**Optional free cloud fallback** (for example Gemini's free tier, Groq, or OpenRouter's free models). Use it only for tasks with no personal data, such as scoring a public job description. Free tiers have rate limits that change, and some use your prompts to improve their products, so I will check each provider's current terms before enabling one. Resume text and answers never go to a free cloud tier by default.
+
+**Because small models make more mistakes, the design leans on code, not the model:**
+1. Rules and regexes first: 90%+ of fields (name, email, phone, links, notice period, CTC, EEO) never touch an LLM.
+2. The verifier from 6.4 is mandatory: numbers, names and years in any draft answer must appear in the cited facts, or the field stays blank and red. A weaker model just means more blanks, not more fabrications.
+3. Resume parsing = text extraction + simple section rules + one structured LLM pass, with every field editable and unsure fields marked "check this".
+4. Cover letters are templated from profile facts plus job keywords, with the LLM only polishing wording, and you edit before use.
+5. Match scoring is mostly deterministic (skills overlap, filters, location, salary), with an LLM only for the short "reasons" text.
+
+**Requirements and tradeoffs**
+- Needs roughly 8 GB of free RAM for a 7-8B model (quantized), faster with a GPU; on a weaker laptop we drop to a ~3-4B model or the free cloud fallback for non-personal tasks.
+- A local model is slower (seconds to tens of seconds per answer) and writes less polished text than a large hosted one. Quality of free-text answers is the main thing you give up; the factual fields are unaffected.
+
+Revised cost: hosting $0, LLM $0.
+
 ---
 
 ## 11. Open items for you to approve or answer
 
-1. **LLM provider/model** — which one? (Must support structured JSON output; check its data-retention/training terms.)
+1. **LLM provider/model** — decided: free only, local Ollama by default (see 10.1). Still need your laptop RAM/GPU and OS to pick the model size.
 2. **Target roles, seniority, locations, salary floor** — needed by M4; can wait.
 3. **Approve the two stack deviations:** Playwright for tests only (not for applying), and SQLite-backed queue instead of Redis.
 4. **Approve deferring "full auto" and batch approval to V2.**
