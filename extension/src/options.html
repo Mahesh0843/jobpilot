@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>JobPilot: your profile</title>
+<style>
+  body{font:14px/1.45 system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#111}
+  h1{font-size:20px} h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  label{display:block;margin:8px 0 2px;font-weight:600;font-size:13px}
+  input,select,textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font:inherit}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  small{color:#6b7280;font-weight:400}
+  button{font:inherit;padding:6px 12px;border:1px solid #d1d5db;background:#f9fafb;border-radius:6px;cursor:pointer;margin:6px 6px 0 0}
+  button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+  button.danger{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
+  #status{margin-left:8px;color:#16a34a}
+  pre{background:#f3f4f6;padding:8px;border-radius:6px;max-height:200px;overflow:auto;font-size:12px}
+  .note{background:#fef3c7;border-radius:6px;padding:8px;margin:10px 0}
+</style>
+</head>
+<body>
+<h1>JobPilot: your profile</h1>
+<div class="note">Everything is stored only in this browser (<code>chrome.storage.local</code>). Prototype: not yet encrypted. Don't use on a shared computer.</div>
+
+<h2>Basics</h2>
+<div class="row">
+  <div><label>Full name</label><input data-path="basics.name"></div>
+  <div><label>Email</label><input data-path="basics.email" type="email"></div>
+  <div><label>Phone</label><input data-path="basics.phone"></div>
+  <div><label>City</label><input data-path="basics.location.city"></div>
+  <div><label>State / region</label><input data-path="basics.location.region"></div>
+  <div><label>Country code <small>(IN, US, GB…)</small></label><input data-path="basics.location.countryCode"></div>
+  <div><label>Postal / PIN code</label><input data-path="basics.location.postalCode"></div>
+  <div><label>Street address</label><input data-path="basics.location.address"></div>
+</div>
+
+<h2>Links</h2>
+<div class="row">
+  <div><label>LinkedIn URL</label><input data-path="extensions.linkedin"></div>
+  <div><label>GitHub URL</label><input data-path="extensions.github"></div>
+  <div><label>Portfolio URL</label><input data-path="extensions.portfolio"></div>
+  <div><label>Website URL</label><input data-path="extensions.website"></div>
+</div>
+
+<h2>Work</h2>
+<div class="row">
+  <div><label>Current company</label><input data-path="work.0.name"></div>
+  <div><label>Current job title</label><input data-path="work.0.position"></div>
+  <div><label>Total years of experience</label><input data-path="extensions.yearsExperience" placeholder="e.g. 4 or 4.5"></div>
+  <div><label>Notice period (days)</label><input data-path="extensions.noticePeriodDays" type="number" min="0"></div>
+  <div><label>Current CTC <small>(typed exactly as you want it entered)</small></label><input data-path="extensions.currentCTC" placeholder="e.g. 18 LPA"></div>
+  <div><label>Expected CTC</label><input data-path="extensions.expectedCTC" placeholder="e.g. 28 LPA"></div>
+</div>
+
+<h2>Work authorization <small>(always shown amber so you confirm)</small></h2>
+<div class="row">
+  <div><label>Countries you are authorized to work in <small>(codes, comma-separated)</small></label>
+    <input data-path="extensions.authorizedCountries" data-list="1" placeholder="IN"></div>
+  <div><label>Need visa sponsorship?</label>
+    <select data-path="extensions.needsSponsorship"><option value="">(don't answer)</option><option value="no">No</option><option value="yes">Yes</option></select></div>
+  <div><label>Willing to relocate?</label>
+    <select data-path="extensions.willingToRelocate"><option value="">(don't answer)</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+</div>
+<small>Only countries listed here are ever answered "Yes". Anything else is left blank for you.</small>
+
+<h2>Diversity / EEO questions <small>(default: prefer not to say)</small></h2>
+<div class="row">
+  <div><label>Gender</label><input data-path="extensions.gender"></div>
+  <div><label>Race / ethnicity</label><input data-path="extensions.race"></div>
+  <div><label>Veteran status</label><input data-path="extensions.veteran"></div>
+  <div><label>Disability</label><input data-path="extensions.disability"></div>
+</div>
+<small>Leave as <code>prefer_not_to_say</code>, or type an answer exactly as it appears in the form's options.</small>
+
+<h2>Saved answers</h2>
+<label>One per line: <code>Question || Your answer</code> <small>(used only when a form asks nearly the same question)</small></label>
+<textarea id="saved" rows="6" placeholder="Why are you leaving your current role? || I want broader ownership of backend systems."></textarea>
+
+<h2>Resume file</h2>
+<input type="file" id="resume" accept=".pdf,.doc,.docx">
+<div id="resumeInfo"><small></small></div>
+
+<h2>Behaviour</h2>
+<label style="font-weight:400"><input type="checkbox" id="auto" style="width:auto"> Autofill when I open an application page (known job sites). Otherwise click the toolbar icon.</label>
+
+<p>
+  <button class="primary" id="save">Save</button><span id="status"></span>
+  <button id="export">Export JSON</button>
+  <button id="import">Import JSON</button><input type="file" id="importFile" accept=".json" hidden>
+  <button class="danger" id="wipe">Delete all my data</button>
+</p>
+
+<h2>Audit log <small>(last 25: page and counts only, never your answers)</small></h2>
+<pre id="audit"></pre>
+
+<script src="options.js"></script>
+</body>
+</html>

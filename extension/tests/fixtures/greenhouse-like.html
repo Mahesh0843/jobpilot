@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Backend Engineer - Acme (Greenhouse-style fixture)</title></head><body>
+<h1>Backend Engineer</h1>
+<form id="application_form" onsubmit="window.__submitted=true;return false;">
+  <div class="field"><label for="first_name">First Name <span>*</span></label><input id="first_name" name="job_application[first_name]" type="text" required></div>
+  <div class="field"><label for="last_name">Last Name <span>*</span></label><input id="last_name" name="job_application[last_name]" type="text" required></div>
+  <div class="field"><label for="email">Email <span>*</span></label><input id="email" name="job_application[email]" type="text" required></div>
+  <div class="field"><label for="phone">Phone</label><input id="phone" name="job_application[phone]" type="text"></div>
+  <div class="field"><label for="resume">Resume/CV <span>*</span></label><input id="resume" name="job_application[resume]" type="file" required></div>
+  <div class="field"><label for="cover_letter">Cover Letter</label><input id="cover_letter" name="job_application[cover_letter]" type="file"></div>
+
+  <div class="field"><label for="q1">LinkedIn Profile</label><input id="q1" name="job_application[answers_attributes][0][text_value]" type="text"></div>
+  <div class="field"><label for="q2">Current Company</label><input id="q2" name="job_application[answers_attributes][1][text_value]" type="text"></div>
+  <div class="field"><label for="q3">Expected CTC (LPA)</label><input id="q3" name="job_application[answers_attributes][2][text_value]" type="text"></div>
+  <div class="field"><label for="q4">Notice period (days)</label><input id="q4" name="job_application[answers_attributes][3][text_value]" type="number"></div>
+
+  <div class="field"><label for="auth_in">Are you legally authorized to work in India?</label>
+    <select id="auth_in" name="auth_in"><option value="">Please select</option><option value="1">Yes</option><option value="0">No</option></select></div>
+  <div class="field"><label for="auth_us">Are you legally authorized to work in the United States? <span>*</span></label>
+    <select id="auth_us" name="auth_us" required><option value="">Please select</option><option value="1">Yes</option><option value="0">No</option></select></div>
+
+  <fieldset class="field"><legend>Will you now or in the future require sponsorship?</legend>
+    <label><input type="radio" name="sponsor" value="yes"> Yes</label>
+    <label><input type="radio" name="sponsor" value="no"> No</label></fieldset>
+
+  <div class="field"><label for="k8s">How many years of experience do you have with Kubernetes? <span>*</span></label><input id="k8s" name="job_application[answers_attributes][4][text_value]" type="text" required></div>
+  <div class="field"><label for="why">Why do you want to work here? <span>*</span></label><textarea id="why" name="job_application[answers_attributes][5][text_value]" required></textarea></div>
+  <div class="field"><label for="leave">Why are you leaving your current role?</label><textarea id="leave" name="job_application[answers_attributes][6][text_value]"></textarea></div>
+
+  <h3>Voluntary Self-Identification</h3>
+  <div class="field"><label for="gender">Gender</label>
+    <select id="gender" name="job_application[gender]"><option value="">Please select</option><option value="1">Male</option><option value="2">Female</option><option value="3">Decline To Self Identify</option></select></div>
+  <div class="field"><label for="vet">Veteran Status</label>
+    <select id="vet" name="job_application[veteran_status]"><option value="">Please select</option><option value="1">I am not a protected veteran</option><option value="2">I identify as one or more of the classifications of protected veteran</option><option value="3">I don't wish to answer</option></select></div>
+  <div class="field"><label for="dis">Disability Status</label>
+    <select id="dis" name="job_application[disability_status]"><option value="">Please select</option><option value="1">Yes, I have a disability</option><option value="2">No, I do not have a disability</option><option value="3">I do not want to answer</option></select></div>
+
+  <div class="field"><label><input type="checkbox" id="consent" name="consent" required> I agree to the privacy policy and consent to processing my data</label></div>
+
+  <button type="submit" id="submit_app">Submit Application</button>
+</form>
+</body></html>

@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Software Engineer - Acme (Lever-style fixture)</title></head><body>
+<h1>Software Engineer</h1>
+<form id="application-form" onsubmit="window.__submitted=true;return false;">
+  <div class="application-field"><div class="application-label">Resume/CV <span>✱</span></div>
+    <input type="file" name="resume" id="resume-upload-input"></div>
+  <div class="application-field"><div class="application-label">Full name <span>✱</span></div><input type="text" name="name" required></div>
+  <div class="application-field"><div class="application-label">Email <span>✱</span></div><input type="email" name="email" required></div>
+  <div class="application-field"><div class="application-label">Phone</div><input type="text" name="phone"></div>
+  <div class="application-field"><div class="application-label">Current company</div><input type="text" name="org"></div>
+  <div class="application-field"><div class="application-label">LinkedIn URL</div><input type="text" name="urls[LinkedIn]"></div>
+  <div class="application-field"><div class="application-label">GitHub URL</div><input type="text" name="urls[GitHub]"></div>
+  <div class="application-field"><div class="application-label">Portfolio URL</div><input type="text" name="urls[Portfolio]"></div>
+
+  <div class="application-question custom-question">
+    <div class="application-label">What is your notice period?</div>
+    <input type="text" name="cards[a1b2][field0]"></div>
+  <div class="application-question custom-question">
+    <div class="application-label">What are your salary expectations?</div>
+    <input type="text" name="cards[a1b2][field1]"></div>
+  <div class="application-question custom-question">
+    <div class="application-label">Are you willing to relocate?</div>
+    <ul><li><label><input type="radio" name="cards[a1b2][field2]" value="Yes"> Yes</label></li>
+        <li><label><input type="radio" name="cards[a1b2][field2]" value="No"> No</label></li></ul></div>
+  <div class="application-question custom-question">
+    <div class="application-label">Describe a project you are proud of <span>✱</span></div>
+    <textarea name="cards[a1b2][field3]" required></textarea></div>
+
+  <button type="submit" id="btn-submit">Submit application</button>
+</form></body></html>
