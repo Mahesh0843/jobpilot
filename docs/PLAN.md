@@ -294,6 +294,28 @@ Application statuses: `queued → prepared → approved → submitted → (inter
 
 Each adapter is a small module: `matches(url)`, `findForm()`, `selectors/overrides`, `quirks` (e.g. how to open a custom dropdown), `submitButton()`. The generic fallback is the base class, so a new ATS means overriding only what differs.
 
+### 6.6 Filling any application form (added 2026-12-19)
+
+Requirement: if you receive an application link of any kind (a company's own careers page, Google Forms, Microsoft Forms, or another ATS), the extension must be able to fill it.
+
+**How "any page" works**
+- **On-demand injection.** Click the extension icon (or press a shortcut) on any page, and it scans that page and fills it. This uses `activeTab` plus `scripting`, so the extension does not need permission to read every site all the time. Known ATS hosts can still auto-offer "Fill" because they are listed explicitly.
+- **Generic adapter** (the fallback for everything else): detects visible form controls, including those inside same-origin iframes, shadow DOM, and multi-step pages, and runs the same label-heuristic, saved-answer and grounded-LLM pipeline from 6.1. Every field it fills starts amber until you confirm it, because there is no site-specific map to trust.
+- **Cross-origin iframes** (for example an embedded form from another domain): the content script is injected into the frame itself; this needs host access to that frame's domain, which the extension requests on demand.
+
+**Extra named adapters**
+
+| Form type | Notes | Milestone |
+|---|---|---|
+| Google Forms | Stable markup (`role` attributes and `aria-label`s), dropdowns and radio groups; usually asks you to sign in to Google, which you already are. File-upload questions open Google's own picker and cannot be filled programmatically, so those are flagged "attach manually". | M2 stretch, otherwise V2 |
+| Microsoft Forms | React-based, same event-dispatch approach as Ashby; file upload may need a sign-in. | V2 |
+| Other ATS (Workable, SmartRecruiters, Recruitee, BambooHR, Zoho Recruit, Naukri-hosted company pages) | Start on the generic adapter, add a dedicated adapter only if a form's quirks justify it. | V2 |
+
+**What it cannot do (and will say so)**
+- **A Google Doc or Word document is not a form.** There are no fields to detect. If an employer sends you a document to fill in, JobPilot can show your profile answers in a side panel to copy and paste, but it won't edit the document itself. A fixed PDF form can be filled from the dashboard (PDF AcroForm fields) as a V2 item.
+- **Native file pickers, CAPTCHAs, and login walls** are handed back to you.
+- **Fields it can't confidently map** stay blank and red; it never guesses.
+
 ### 6.3 Why the extension and not Playwright for applying
 
 Your brief suggested Playwright with a visible browser. I recommend against it for the apply step:
