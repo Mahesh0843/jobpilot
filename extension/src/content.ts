@@ -1,5 +1,6 @@
 // Content script: finds application forms, fills what the profile can answer, flags the rest.
 // It NEVER clicks submit and never touches password fields.
+import { cleanQuestion, isQuestionLike, jobContext, optionValueFor, yesNoLabels } from "./ai";
 import { applyValue, collect, isFilledByOthers, labelOf, mark, type Item } from "./dom";
 import { classify, resolve } from "./mapper";
 import { isDeniedHost } from "./profile";
@@ -11,16 +12,30 @@ declare global {
   }
 }
 
+interface RedEntry {
+  label: string;
+  reason: string;
+  item?: Item;
+}
+
 interface Summary {
   green: number;
   amber: number;
-  red: { label: string; reason: string }[];
+  red: RedEntry[];
+}
+
+interface AnswerResult {
+  status: "answered" | "abstain" | "unavailable";
+  answer: string;
+  citations: { id: string; text: string }[];
+  reason: string;
 }
 
 const handled = new WeakSet<HTMLElement>();
 let runs = 0;
 let formDetected = false; // once a page looked like an application form, later steps count too
 let timer: number | undefined;
+let aiBusy = false;
 
 function hasPasswordField(): boolean {
   return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]')).some((i) => i.offsetParent !== null);
@@ -51,6 +66,8 @@ async function run(manual: boolean): Promise<void> {
   }
 
   const resume = await getResume();
+  const settings = await getSettings();
+  const aiQueue: Item[] = [];
   const ctx = { hasResume: !!resume };
   const summary: Summary = { green: 0, amber: 0, red: [] };
   const fresh: Item[] = manual ? items : items.filter((i) => !handled.has(i.els[0]));
@@ -72,9 +89,13 @@ async function run(manual: boolean): Promise<void> {
       mark(item, "red", "Could not fill this field");
       continue;
     }
+    // Unmapped questions are the only thing the local AI may draft (never identity, pay, legal or EEO fields).
+    if (m.key === null && settings.useAiAnswers && isQuestionLike(item.desc) && (item.desc.kind === "text" || item.desc.kind === "textarea" || yesNoLabels(item.desc))) {
+      aiQueue.push(item);
+    }
     if (r.tone === "red") {
       mark(item, "red", r.reason);
-      summary.red.push({ label: labelOf(item), reason: r.reason ?? "Needs you" });
+      summary.red.push({ label: labelOf(item), reason: r.reason ?? "Needs you", item });
     }
   }
 
@@ -83,14 +104,79 @@ async function run(manual: boolean): Promise<void> {
   if (hasPasswordField()) notes.push("Login or sign-up detected: enter your password yourself (Chrome's password manager can help). JobPilot never touches password fields.");
   if (hasCaptcha()) notes.push("CAPTCHA detected: solve it yourself. JobPilot will not interact with it.");
 
-  if (summary.green + summary.amber + summary.red.length > 0 || notes.length > 0) {
+  if (summary.green + summary.amber + summary.red.length > 0 || notes.length > 0 || aiQueue.length > 0) {
     showPanel(summary, notes);
     void audit(manual ? "fill_manual" : "fill_auto", location.origin + location.pathname, {
       green: summary.green,
       amber: summary.amber,
       red: summary.red.length,
+      ai_queue: aiQueue.length,
     });
   }
+  if (aiQueue.length) void runAi(aiQueue, summary, notes);
+}
+
+// ---------------------------------------------------------------------------------------------
+// AI-drafted answers (local model, grounded in your profile; the backend verifies every draft)
+// ---------------------------------------------------------------------------------------------
+const MAX_AI_QUESTIONS = 8;
+
+async function runAi(queue: Item[], summary: Summary, notes: string[]): Promise<void> {
+  if (aiBusy) return;
+  aiBusy = true;
+  const job = jobContext(document);
+  const list = queue.slice(0, MAX_AI_QUESTIONS);
+  const extra: string[] = [];
+  let drafted = 0;
+  let abstained = 0;
+  try {
+    for (const [i, item] of list.entries()) {
+      showPanel(summary, [...notes, ...extra, `Local AI is drafting answers (${i + 1} of ${list.length})…`]);
+      const el = item.els[0] as HTMLInputElement;
+      const options = yesNoLabels(item.desc);
+      const resp = (await chrome.runtime.sendMessage({
+        type: "jp-answer",
+        question: cleanQuestion(item.desc.labels[0] ?? ""),
+        field: { kind: item.desc.kind, max_length: el.maxLength > 0 ? el.maxLength : null, options: options ?? [] },
+        job,
+      })) as { ok: boolean; error?: string; data?: AnswerResult } | undefined;
+
+      if (!resp?.ok || !resp.data) {
+        extra.push(`AI answers unavailable: ${resp?.error ?? "no response"}`);
+        break;
+      }
+      const res = resp.data;
+      if (res.status === "unavailable") {
+        extra.push(`AI answers unavailable: ${res.reason}`);
+        break;
+      }
+      const entry = summary.red.find((r) => r.item === item);
+      if (res.status === "answered") {
+        const value = options ? optionValueFor(item.desc, res.answer) : res.answer;
+        if (value !== null && applyValue(item, value, null)) {
+          if (entry) summary.red.splice(summary.red.indexOf(entry), 1);
+          const cites = res.citations.map((c) => c.id).join(", ");
+          mark(item, "amber", `AI draft from your profile (${cites}). Check it before submitting`);
+          summary.amber++;
+          drafted++;
+          continue;
+        }
+      }
+      abstained++;
+      const why = `AI left this blank: ${res.reason || "nothing in your profile supports an answer"}`;
+      if (entry) entry.reason = why;
+      else if ((item.els[0] as HTMLInputElement).required) {
+        mark(item, "red", why);
+        summary.red.push({ label: labelOf(item), reason: why, item });
+      }
+    }
+  } finally {
+    aiBusy = false;
+  }
+  if (drafted) extra.push(`${drafted} answer${drafted > 1 ? "s were" : " was"} drafted by your local AI from your profile only. Read each amber one: you are responsible for what you submit.`);
+  if (abstained) extra.push(`${abstained} question${abstained > 1 ? "s" : ""} the AI could not answer from your profile (left for you).`);
+  showPanel(summary, [...notes, ...extra]);
+  void audit("ai_answers", location.origin + location.pathname, { drafted, abstained, asked: list.length });
 }
 
 // ---------------------------------------------------------------------------------------------

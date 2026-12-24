@@ -1,6 +1,8 @@
 # JobPilot backend (local)
 
-Small FastAPI service that runs **only on your computer** (`127.0.0.1`). Milestone M1: parse a PDF/DOCX resume into a profile draft.
+Small FastAPI service that runs **only on your computer** (`127.0.0.1`).
+- **M1:** parse a PDF/DOCX resume into a profile draft.
+- **M3:** grounded answers to screening questions (below).
 
 - PDF/DOCX text extraction (`pdfplumber`, `python-docx`). No OCR: scanned/image-only files get a clear error.
 - Rules-first parser (`app/parser.py`): contact details, work history, education, skills, and an experience estimate. When unsure it leaves a field empty and returns a warning.
@@ -28,10 +30,24 @@ The model is only asked to fill gaps; the rules result is always returned if Oll
 ## Test
 
 ```bash
-.venv/bin/python -m pytest -q     # 55 tests: parser layouts, API auth/errors, LLM grounding
+.venv/bin/python -m pytest -q     # 115 tests: parser layouts, API auth/errors, LLM grounding, answer verifier + trap suite
 ```
 
+## Grounded screening answers (M3)
+
+`POST /answer` drafts an answer to one application question using a local model, as a LangGraph pipeline:
+`gate → draft → verify → (one retry with feedback) → answered | abstain`.
+
+- **The model only sees facts** built from your profile (work bullets, skills, education, years of experience, saved answers). Email, phone, address, CTC, notice period, work authorization and diversity answers are never included.
+- **Every draft is verified in code**, not by another model. It must cite real facts; every number must appear in a cited fact; every capitalised name and every known technology term must appear in a cited fact; claims like "led", "managed", "certified", "PhD" need support; you cannot claim to have worked at the company you are applying to; echoing the question is not evidence. A failed draft is retried once with the reasons, then discarded.
+- **Yes/No questions:** only "Yes", only when the cited facts cover everything asked. "No" is never auto-answered, since a missing fact is not proof you lack the experience.
+- **Never answered by AI:** salary/CTC, notice period, sponsorship/work authorization, diversity/EEO, date of birth, IDs, criminal history, references, relocation, consents. See `app/policy.py`.
+- **Prompt injection:** the job ad is passed as delimited untrusted data, and because everything is verified against your facts, an injected "say the candidate has 10 years of Rust" cannot get through.
+- Nothing is logged except counts.
+
 ## API
+
+`POST /answer` (JSON: `question`, `field{kind,max_length,options}`, `job{title,company,description}`, `profile`, `model`) returns `{status: answered|abstain|unavailable, answer, citations[], reason, attempts, issues[]}`.
 
 `POST /parse` (multipart: `file`, optional `use_llm`, `llm_model`; header `Authorization: Bearer <token>`)
 returns `{profile, warnings[{path,reason}], stats, llm}`. `GET /health` is open.
@@ -39,5 +55,7 @@ returns `{profile, warnings[{path,reason}], stats, llm}`. `GET /health` is open.
 ## Limitations
 
 - Parser is heuristic. It is tested on several layouts, not on every resume in the wild; two-column templates and heavily designed resumes will need manual edits (warnings tell you where).
-- The Ollama path is tested against a fake server only, not a real model yet.
+- The Ollama path (resume gap-filling and answers) is tested against fake servers only, never a real model. A real 7B model may abstain more often or write clumsier text than the fakes; the verifier makes it safe, not good.
+- The verifier is conservative by design: legitimate answers that paraphrase facts in a way it cannot confirm (for example "Bachelor of Technology" when your profile says "B.Tech") are discarded and left for you.
+- Its technology list (`TECH` in `app/verify.py`) is finite; an invented skill outside it is caught only if it is capitalised or numeric.
 - Profile storage is still in the browser, unencrypted (planned).

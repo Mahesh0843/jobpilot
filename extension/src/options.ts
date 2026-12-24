@@ -94,6 +94,8 @@ function readSettings(): Settings {
     backendUrl: $<HTMLInputElement>("backendUrl").value.trim() || "http://127.0.0.1:8765",
     backendToken: $<HTMLInputElement>("backendToken").value.trim(),
     useLlm: $<HTMLInputElement>("useLlm").checked,
+    useAiAnswers: $<HTMLInputElement>("useAiAnswers").checked,
+    llmModel: $<HTMLInputElement>("llmModel").value.trim() || "qwen2.5:7b",
   };
 }
 
@@ -181,6 +183,8 @@ async function init(): Promise<void> {
   $<HTMLInputElement>("backendUrl").value = settings.backendUrl;
   $<HTMLInputElement>("backendToken").value = settings.backendToken;
   $<HTMLInputElement>("useLlm").checked = settings.useLlm;
+  $<HTMLInputElement>("useAiAnswers").checked = settings.useAiAnswers;
+  $<HTMLInputElement>("llmModel").value = settings.llmModel;
   await renderResume();
   await renderAudit();
 

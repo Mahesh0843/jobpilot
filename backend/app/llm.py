@@ -171,3 +171,31 @@ def merge(result: dict, clean: dict) -> list[str]:
         p["skills"] += [{"name": s} for s in added]
         notes.append("skills")
     return notes
+
+
+def ollama_chat_json(
+    messages: list[dict],
+    schema: dict,
+    *,
+    base_url: str = DEFAULT_URL,
+    model: str = "qwen2.5:7b",
+    client: httpx.Client | None = None,
+    timeout: float = 180.0,
+    temperature: float = 0.0,
+) -> dict:
+    """One local chat call that must return JSON matching `schema`. Raises LLMError on any failure."""
+    payload = {"model": model, "stream": False, "format": schema, "options": {"temperature": temperature}, "messages": messages}
+    own = client is None
+    c = client or httpx.Client(timeout=timeout)
+    try:
+        r = c.post(base_url.rstrip("/") + "/api/chat", json=payload)
+        r.raise_for_status()
+        data = json.loads(r.json()["message"]["content"])
+    except (httpx.HTTPError, KeyError, ValueError) as e:
+        raise LLMError(f"Local AI unavailable or returned invalid output ({type(e).__name__})") from e
+    finally:
+        if own:
+            c.close()
+    if not isinstance(data, dict):
+        raise LLMError("Local AI returned an unexpected shape")
+    return data

@@ -99,6 +99,11 @@
 <input type="file" id="resume" accept=".pdf,.doc,.docx">
 <div id="resumeInfo"><small></small></div>
 
+<h2>AI-drafted screening answers <small>(optional, needs the backend + Ollama)</small></h2>
+<label style="font-weight:400"><input type="checkbox" id="useAiAnswers" style="width:auto"> Draft answers to free-text screening questions using only my profile. Every draft is checked by code; anything not backed by my profile is discarded and left blank.</label>
+<div class="row"><div><label>Local model name</label><input id="llmModel" placeholder="qwen2.5:7b"></div></div>
+<small>Never used for salary, notice period, work authorization, diversity questions, or consent checkboxes.</small>
+
 <h2>Behaviour</h2>
 <label style="font-weight:400"><input type="checkbox" id="auto" style="width:auto"> Autofill when I open an application page (known job sites). Otherwise click the toolbar icon.</label>
 

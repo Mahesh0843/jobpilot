@@ -6,12 +6,15 @@ import os
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable, Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel, Field, field_validator
 
 from . import llm
+from .answer import answer_question
 from .extract import MAX_BYTES, ExtractError, extract
 from .parser import parse_resume
 
@@ -43,7 +46,40 @@ def audit(action: str, **detail: object) -> None:
         f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "action": action, **detail}) + "\n")
 
 
-def create_app(token: str | None = None) -> FastAPI:
+class FieldIn(BaseModel):
+    kind: Literal["text", "textarea", "select", "radio"]
+    max_length: int | None = Field(default=None, ge=1, le=10000)
+    options: list[str] = Field(default_factory=list, max_length=40)
+
+    @field_validator("options")
+    @classmethod
+    def _short_options(cls, v: list[str]) -> list[str]:
+        return [o[:120] for o in v]
+
+
+class JobIn(BaseModel):
+    title: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=60000)
+
+
+class AnswerIn(BaseModel):
+    question: str = Field(min_length=3, max_length=800)
+    field: FieldIn
+    job: JobIn = Field(default_factory=JobIn)
+    profile: dict
+    model: str = Field(default="qwen2.5:7b", max_length=80)
+
+
+ChatFactory = Callable[[str], Callable[[list[dict], dict], dict]]
+
+
+def default_chat(model: str):
+    base = os.environ.get("OLLAMA_URL", llm.DEFAULT_URL)
+    return lambda messages, schema: llm.ollama_chat_json(messages, schema, base_url=base, model=model)
+
+
+def create_app(token: str | None = None, chat_factory: ChatFactory | None = None) -> FastAPI:
     tok = token or load_token()
     app = FastAPI(title="JobPilot local API", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
@@ -105,6 +141,24 @@ def create_app(token: str | None = None) -> FastAPI:
             "stats": {"kind": ex.kind, "chars": len(ex.text), "pages": ex.pages},
             "llm": {"requested": use_llm, "used": llm_used, "filled": llm_filled, "note": llm_note},
         }
+
+    @app.post("/answer", dependencies=[Depends(auth)])
+    def answer(req: AnswerIn) -> dict:
+        chat = (chat_factory or default_chat)(req.model)
+        result = answer_question(
+            question=req.question,
+            field_kind=req.field.kind,
+            options=req.field.options,
+            max_chars=req.field.max_length,
+            profile=req.profile,
+            company=req.job.company,
+            title=req.job.title,
+            description=req.job.description,
+            chat=chat,
+        )
+        # Counts only: never the question, the answer, or any profile value.
+        audit("answer", status=result["status"], kind=req.field.kind, attempts=result["attempts"], cited=len(result["citations"]))
+        return result
 
     return app
 

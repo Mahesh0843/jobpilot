@@ -46,6 +46,9 @@ export interface Settings {
   backendUrl: string;
   backendToken: string;
   useLlm: boolean;
+  /** Draft answers to unmapped screening questions with the local AI (needs the backend). Off by default. */
+  useAiAnswers: boolean;
+  llmModel: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   backendUrl: "http://127.0.0.1:8765",
   backendToken: "",
   useLlm: false,
+  useAiAnswers: false,
+  llmModel: "qwen2.5:7b",
 };
 
 export function emptyProfile(): Profile {

@@ -20,6 +20,11 @@ npm run build
 Start the local backend (`backend/README.md`), paste its token into Options, upload your resume, click **Parse my resume into the form**.
 You get a draft with the uncertain parts highlighted. Nothing is saved until you click **Save**. Parsing never touches your CTC, notice period, work authorization, diversity answers, or saved answers.
 
+## AI-drafted screening answers (optional, M3)
+
+Turn on **AI-drafted screening answers** in Options (needs the backend and Ollama, see `backend/README.md`). When a form has a question the rules can't map ("Describe a project you are proud of", "Do you have experience with Spring Boot?"), the extension asks your local model, which can use **only facts from your profile**. The backend checks every draft in code and throws away anything not backed by your profile. Drafts are amber: read them before submitting.
+Never drafted by AI: salary/CTC, notice period, work authorization, diversity questions, consent checkboxes.
+
 ## Use
 
 - **Known job sites** (Greenhouse, Lever, Ashby, Workday, iCIMS, Workable, SmartRecruiters, Recruitee, Google Forms, Microsoft Forms): open the application link and the form fills itself. A panel at the bottom-right shows what happened.
@@ -38,9 +43,9 @@ Existing text you typed is never overwritten. Click **Re-run** in the panel afte
 ## Develop
 
 ```bash
-npm test          # 58 unit tests: field mapper + profile editor logic
+npm test          # 74 unit tests: field mapper, profile editor, AI-question detection
 npm run typecheck
-npm run e2e       # real Chromium: autofill on fixture forms (47 checks) + resume parsing against the real backend (27 checks)
+npm run e2e       # real Chromium: autofill on fixture forms (47) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27)
 ```
 
 Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `src/content.ts` (page logic and panel),
@@ -51,6 +56,6 @@ Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `
 - Fixtures are *approximations* of real ATS markup, not captured pages. Real sites will surface mapping gaps; each one becomes a new test.
 - Profile and resume are stored unencrypted in `chrome.storage.local` (encryption is planned, see `docs/PLAN.md`).
 - Resume parsing needs the local backend running (see `backend/README.md`); typing the profile by hand still works without it.
-- No LLM yet. Free-text questions you have not saved an answer for stay blank.
+- AI answers are off by default and only tested against fake models, never a real one.
 - Google Forms / Microsoft Forms / Workday use the generic filler. Dedicated adapters, custom dropdowns, and file pickers on those sites are untested.
 - Frames from other domains are only covered when the frame's own site is in the match list.
