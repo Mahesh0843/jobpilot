@@ -54,6 +54,10 @@ The model is only asked to fill gaps; the rules result is always returned if Oll
 - Score: skills 55, title 30, experience 15. Anything the ad does not mention is left out rather than guessed, and ads with little information are held down. Unknown salary never hides a job; it is labelled "Salary not listed".
 - Limits: skills come from a fixed list (`TECH` in `app/verify.py`), so it suits software roles best. Boards refresh when you search, not in the background. Country names are only expanded to cities for India, the US and the UK.
 
+## Review queue (M5)
+
+`POST /queue` (`job_ids`, `scores`) turns listings into application records with status `queued`, stored encrypted with a copy of the job ad. The same record later becomes `submitted`: a form is matched to its queued job by the job number or UUID in the address, because the job page, the form and an embedded form have different addresses. AI answers use the stored ad, since many forms do not repeat it.
+
 ## Private data (`app/vault.py`)
 
 `vault.sqlite3` holds your profile, resume, applications and audit trail, each record encrypted with AES-256-GCM. The key is in your computer's keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service). Without a keychain it is kept in `vault.key`, readable only by your account, and Options warns you.

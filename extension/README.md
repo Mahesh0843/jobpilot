@@ -28,6 +28,12 @@ You get a draft with the uncertain parts highlighted. Nothing is saved until you
 In Options, click **Find matching jobs**. Paste a Greenhouse, Lever or Ashby job link for each company you like, set your filters, and click **Find matching jobs**. Each job gets a 0-100 score with its reasons, the skills you have, and the ones the ad names that you don't list. **Open application** opens the form, where autofill takes over.
 Scoring is plain code, so it is free and instant. LinkedIn, Naukri, Indeed and similar sites are refused: search and apply there yourself.
 
+## Review queue (M5)
+
+On the Jobs page, add jobs to your queue one by one, or all above a score. In **Review queue**, click **Prepare**: JobPilot opens up to five forms in background tabs, fills them, and shows which are ready and which need you (open questions, sign-in, a CAPTCHA, or a closed job).
+Click **Review** to go to a form. The panel lists what is open and what to check; click an item to jump to it. **Go to Submit** scrolls to the site's button, and **you click it**: that click is your approval. After the thank-you page, **Next job** takes you to the next prepared form.
+A job you already queued or applied to is never added twice. Your resume is attached during preparation only if you tick the box, because many sites send it at once.
+
 ## AI-drafted screening answers (optional, M3)
 
 Turn on **AI-drafted screening answers** in Options (needs the backend and Ollama, see `backend/README.md`). When a form has a question the rules can't map ("Describe a project you are proud of", "Do you have experience with Spring Boot?"), the extension asks your local model, which can use **only facts from your profile**. The backend checks every draft in code and throws away anything not backed by your profile. Drafts are amber: read them before submitting.

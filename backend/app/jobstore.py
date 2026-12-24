@@ -72,6 +72,10 @@ class JobStore:
             rows = db.execute("SELECT j.id, j.first_seen, j.data, s.ats FROM jobs j JOIN sources s ON s.id=j.source_id").fetchall()
         return [{**json.loads(r["data"]), "id": r["id"], "first_seen": r["first_seen"], "ats": r["ats"]} for r in rows]
 
+    def some(self, ids: list[int]) -> list[dict]:
+        want = {i: n for n, i in enumerate(ids)}
+        return sorted((j for j in self.jobs() if j["id"] in want), key=lambda j: want[j["id"]])
+
     def wipe(self) -> None:
         with closing(self._db()) as db, db:
             db.execute("DELETE FROM sources")

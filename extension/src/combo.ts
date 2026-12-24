@@ -35,7 +35,8 @@ function listed(el: HTMLInputElement): HTMLElement[] {
 const isOpen = (el: HTMLInputElement) => el.getAttribute("aria-expanded") === "true";
 
 async function until(ok: () => boolean, ms: number): Promise<boolean> {
-  for (let t = 0; t < ms; t += 40) {
+  // By the clock: background tabs stretch every pause to a second.
+  for (const end = Date.now() + ms; Date.now() < end; ) {
     if (ok()) return true;
     await sleep(40);
   }

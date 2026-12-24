@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -27,7 +28,15 @@ CREATE TABLE IF NOT EXISTS docs(name TEXT PRIMARY KEY, blob BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS applications(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, blob BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, blob BLOB NOT NULL);
 """
-STATUSES = ("submit_clicked", "submitted", "interview", "offer", "rejected", "withdrawn", "not_submitted")
+STATUSES = ("queued", "skipped", "submit_clicked", "submitted", "interview", "offer", "rejected", "withdrawn", "not_submitted")
+
+
+_JOB_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<!\d)\d{6,}(?!\d)", re.I)
+
+
+def same_job(a: str, b: str) -> bool:
+    """The job page, the form and an embedded form have different addresses but carry the same job number or UUID."""
+    return a == b or bool({x.lower() for x in _JOB_ID.findall(a)} & {x.lower() for x in _JOB_ID.findall(b)})
 
 
 class VaultError(Exception):
@@ -163,13 +172,32 @@ class Vault:
                        (app["id"], app["created_at"], app["updated_at"], self._encrypt(self._open(), "app:" + app["id"], body)))
         return app
 
+    def find(self, url: str, statuses: tuple[str, ...] = STATUSES) -> dict | None:
+        return next((a for a in self.applications() if a["status"] in statuses and same_job(a["url"], url)), None)
+
     def record(self, url: str, title: str, company: str, answers: list[dict]) -> dict:
-        """Submit was clicked. Clicking again on the same page (after fixing an error) updates the same record."""
+        """Submit was clicked. Completes the queued job if there is one; clicking again (after fixing an error) updates the same record."""
         with self._lock:
             self._open()
-            old = next((a for a in self.applications() if a["url"] == url and a["status"] == "submit_clicked"), None)
-            base = old or {"id": secrets.token_hex(8), "created_at": now(), "status": "submit_clicked", "notes": ""}
-            return self._write({**base, "url": url, "title": title, "company": company, "answers": answers})
+            old = self.find(url, ("queued", "skipped", "submit_clicked"))
+            base = old or {"id": secrets.token_hex(8), "created_at": now(), "url": url, "title": title, "company": company, "notes": ""}
+            return self._write({**base, "status": "submit_clicked", "submitted_at": now(), "answers": answers})
+
+    def enqueue(self, jobs: list[dict]) -> dict:
+        """Queue jobs, but never one you already queued or applied to. A skipped job can be queued again."""
+        added, already = 0, []
+        with self._lock:
+            apps = self.applications()
+            for j in jobs:
+                same = next((a for a in apps if same_job(a["url"], j["url"])
+                             or (a["title"].casefold(), a["company"].casefold()) == (j["title"].casefold(), j["company"].casefold()) and a.get("location", "") == j["location"]), None)
+                if same and same["status"] != "skipped":
+                    already.append({"title": j["title"], "company": j["company"], "status": same["status"]})
+                    continue
+                a = self._write({"id": secrets.token_hex(8), "created_at": now(), "notes": "", **(same or {}), **j, "status": "queued", "answers": []})
+                apps = [a] + [x for x in apps if x["id"] != a["id"]]
+                added += 1
+        return {"added": added, "already": already}
 
     def update(self, app_id: str, **changes: object) -> dict | None:
         with self._lock:

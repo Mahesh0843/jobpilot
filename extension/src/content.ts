@@ -1,31 +1,17 @@
 // Content script: finds application forms, fills what the profile can answer, flags the rest.
 // It NEVER clicks submit and never touches password fields.
 import { cleanQuestion, isQuestionLike, jobContext, optionValueFor, yesNoLabels } from "./ai";
-import { applyValue, collect, currentValue, isFilledByOthers, labelOf, mark, type Item } from "./dom";
+import { applyValue, collect, currentValue, hasValue, labelOf, type Item } from "./dom";
 import { comboOptions } from "./combo";
 import { classify, type Resolution } from "./mapper";
+import { filled, forget, live, needsYou, noticeEdits, panel, render, report, sourceOf, type QueueInfo, type Report, type Source } from "./panel";
 import { isDeniedHost, type ResumeFile } from "./profile";
 import { NOT_SUBMIT, isSubmitButton, saysSubmitted } from "./submission";
-
-/** True only in test builds (see build.mjs). */
-declare const __DEV__: boolean;
 
 declare global {
   interface Window {
     __jobpilot?: boolean;
   }
-}
-
-interface RedEntry {
-  label: string;
-  reason: string;
-  item?: Item;
-}
-
-interface Summary {
-  green: number;
-  amber: number;
-  red: RedEntry[];
 }
 
 interface AnswerResult {
@@ -35,41 +21,55 @@ interface AnswerResult {
   reason: string;
 }
 
+interface Begin {
+  autofillOnOpen: boolean;
+  useAiAnswers: boolean;
+  hasProfile: boolean;
+  /** You asked for the resume to be attached when you prepared this job from the queue. */
+  attachResume: boolean;
+  queue: QueueInfo | null;
+  error: string;
+}
+
 const handled = new WeakSet<HTMLElement>();
 let runs = 0;
 let formDetected = false; // once a page looked like an application form, later steps count too
 let timer: number | undefined;
 let aiBusy = false;
 let running = false;
+let pendingResume: Item | null = null;
+let failedWhileHidden = false;
+const FAILED = "Could not fill this field";
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Everything personal stays in the background worker; this page-side script asks for one thing at a time. */
 const ask = <T>(type: string, data: object = {}): Promise<T> => chrome.runtime.sendMessage({ type, ...data });
 const audit = (action: string, detail: Record<string, number>) => ask("jp-audit", { action, url: location.origin + location.pathname, detail });
 
-interface Begin {
-  autofillOnOpen: boolean;
-  useAiAnswers: boolean;
-  hasProfile: boolean;
-  error: string;
-}
-
-type Source = "profile" | "saved" | "ai";
-/** What JobPilot typed where, so the record can tell its answers from yours. */
-const filledBy = new WeakMap<HTMLElement, { source: Source; shown: string }>();
-let pendingResume: Item | null = null;
-let panelRoot: ShadowRoot | null = null;
-let unsaved = ""; // stays in the panel until the record is stored
-let lastPanel: { summary: Summary; notes: string[] } | null = null;
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+panel.canAttach = () => !!pendingResume;
+panel.actions = {
+  attach: () => void attachResume(),
+  rerun: () => void run(true),
+  next: () => void ask("jp-next"),
+  submitButton,
+  report: (r: Report) => void ask("jp-report", { report: r }),
+};
 
 function hasPasswordField(): boolean {
   return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]')).some((i) => i.offsetParent !== null);
 }
 
+/** A CAPTCHA you have to solve. The invisible kind (a small badge) needs nothing from you unless it opens a challenge. */
 function hasCaptcha(): boolean {
-  return !!document.querySelector(
-    'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile',
+  return Array.from(document.querySelectorAll<HTMLElement>('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile')).some(
+    (e) => !e.closest(".grecaptcha-badge") && !/size=invisible/.test((e as HTMLIFrameElement).src ?? "") && e.dataset.size !== "invisible" && e.getClientRects().length > 0,
   );
+}
+
+function submitButton(): HTMLElement | null {
+  const all = Array.from(document.querySelectorAll<HTMLElement>('button, input[type="submit"], [role="button"]')).filter((b) => b.getClientRects().length > 0);
+  const text = (b: HTMLElement) => b.innerText || (b as HTMLInputElement).value || b.getAttribute("aria-label") || "";
+  return all.filter((b) => isSubmitButton(text(b))).at(-1) ?? null;
 }
 
 /** One pass at a time: opening dropdowns changes the page, which would otherwise trigger an overlapping pass. */
@@ -83,6 +83,11 @@ async function run(manual: boolean): Promise<void> {
   }
 }
 
+function say(note: string): void {
+  panel.notes = [note];
+  render();
+}
+
 async function pass(manual: boolean): Promise<void> {
   if (isDeniedHost(location.hostname)) return;
   const items = collect(document);
@@ -90,114 +95,96 @@ async function pass(manual: boolean): Promise<void> {
   // Only act on pages that look like an application form (unless the user clicked the button).
   const looksLikeForm = items.length >= 3 && items.filter((i) => classify(i.desc).key !== null).length >= 2;
   if (looksLikeForm) formDetected = true;
-  if (!manual && !formDetected) return;
-  if (manual && items.length === 0) {
-    showPanel({ green: 0, amber: 0, red: [] }, ["No form fields found on this page (or they are in a frame JobPilot cannot reach yet)."]);
-    return;
-  }
+  if (!manual && !formDetected) return report(false);
+  if (manual && items.length === 0) return say("No form fields found on this page (or they are in a frame JobPilot cannot reach yet).");
   const settings = await ask<Begin>("jp-begin");
-  if (settings.error) {
-    showPanel({ green: 0, amber: 0, red: [] }, [settings.error]);
-    return;
-  }
-  if (!settings.hasProfile) {
-    showPanel({ green: 0, amber: 0, red: [] }, ["Set up your profile first: right-click the JobPilot icon, then Options."]);
-    return;
-  }
+  panel.queue = settings.queue;
+  if (settings.error) return say(settings.error);
+  if (!settings.hasProfile) return say("Set up your profile first: right-click the JobPilot icon, then Options.");
 
-  const aiQueue: Item[] = [];
-  const summary: Summary = { green: 0, amber: 0, red: [] };
-  const typed: { item: Item; value: string }[] = [];
   const fresh: Item[] = manual ? items : items.filter((i) => !handled.has(i.els[0]));
   if (!fresh.length) return; // nothing new: keep the panel that is already showing
+  const aiQueue: Item[] = [];
+  const typed: { item: Item; value: string }[] = [];
+  panel.busy = true;
+  report();
 
   for (const item of fresh) {
     handled.add(item.els[0]);
-    if (isFilledByOthers(item)) continue;
+    if (hasValue(item)) {
+      const by = sourceOf(item);
+      if (by === "ai") continue; // a draft you have not changed: do not ask the model again
+      if (by === "you") {
+        forget(item); // yours, or the page's own: never overwrite it
+        continue;
+      }
+    }
     const m = classify(item.desc);
     if (item.combo && (m.key !== null || (settings.useAiAnswers && isQuestionLike(item.desc)))) {
       if (m.key === "location" || m.key === "city") item.combo.query = await ask<string>("jp-city");
       item.desc.options = await comboOptions(item.els[0] as HTMLInputElement, item.combo.query);
     }
     let r = (await ask<Resolution | null>("jp-resolve", { desc: item.desc })) ?? { status: "blank", tone: "none" };
-    if (m.key === "resume" && r.status === "fill" && !manual) {
+    if (m.key === "resume" && r.status === "fill" && !manual && !settings.attachResume) {
       // Many sites upload the file the moment it is attached, before Submit. So that needs your click.
       pendingResume = item;
       r = { status: "blank", tone: "red", reason: "Click 'Attach resume' here. This site may upload it to the employer right away" };
     }
     if (r.status === "fill" && r.value !== undefined) {
       const resume = m.key === "resume" ? await ask<ResumeFile>("jp-resume") : null;
-      const ok = await applyValue(item, r.value, resume?.b64 ? resume : null);
-      if (ok) {
-        filledBy.set(item.els[0], { source: r.source ?? "profile", shown: currentValue(item) });
-        mark(item, r.tone, r.reason);
+      if (await applyValue(item, r.value, resume?.b64 ? resume : null)) {
+        filled(item, r.source ?? "profile", r.tone === "amber" ? "amber" : "green", r.reason);
         if (!item.combo && (item.desc.kind === "text" || item.desc.kind === "textarea")) typed.push({ item, value: r.value });
         if (m.key === "resume") pendingResume = null;
-        if (r.tone === "amber") summary.amber++;
-        else summary.green++;
-        continue;
+      } else {
+        needsYou(item, FAILED);
+        failedWhileHidden ||= document.hidden;
       }
-      summary.red.push({ label: labelOf(item), reason: "Could not fill this field" });
-      mark(item, "red", "Could not fill this field");
       continue;
     }
     // Unmapped questions are the only thing the local AI may draft (never identity, pay, legal or EEO fields).
     if (m.key === null && settings.useAiAnswers && isQuestionLike(item.desc) && (item.desc.kind === "text" || item.desc.kind === "textarea" || yesNoLabels(item.desc))) {
       aiQueue.push(item);
     }
-    if (r.tone === "red") {
-      mark(item, "red", r.reason);
-      summary.red.push({ label: labelOf(item), reason: r.reason ?? "Needs you", item });
-    }
+    if (r.tone === "red") needsYou(item, r.reason ?? "Needs you");
+    else forget(item);
   }
 
   runs++;
-  await recheck(typed, summary);
-  const notes: string[] = [];
-  if (hasPasswordField()) notes.push("Login or sign-up detected: enter your password yourself (Chrome's password manager can help). JobPilot never touches password fields.");
-  if (hasCaptcha()) notes.push("CAPTCHA detected: solve it yourself. JobPilot will not interact with it.");
+  await recheck(typed);
+  panel.notes = [];
+  panel.flags = { login: hasPasswordField(), captcha: hasCaptcha() };
+  if (panel.flags.login) panel.notes.push("Login or sign-up detected: enter your password yourself (Chrome's password manager can help). JobPilot never touches password fields.");
+  if (panel.flags.captcha) panel.notes.push("CAPTCHA detected: solve it yourself. JobPilot will not interact with it.");
+  panel.busy = aiQueue.length > 0;
 
-  if (summary.green + summary.amber + summary.red.length > 0 || notes.length > 0 || aiQueue.length > 0) {
-    showPanel(summary, notes);
-    void audit(manual ? "fill_manual" : "fill_auto", {
-      green: summary.green,
-      amber: summary.amber,
-      red: summary.red.length,
-      ai_queue: aiQueue.length,
-    });
+  if (live().length || panel.notes.length || aiQueue.length || panel.queue) {
+    render();
+    void audit(manual ? "fill_manual" : "fill_auto", { green: live("green").length, amber: live("amber").length, red: live("red").length, ai_queue: aiQueue.length });
   }
-  if (aiQueue.length) void runAi(aiQueue, summary, notes);
+  if (aiQueue.length) void runAi(aiQueue);
 }
 
 /** Pages can wipe early input while they finish loading. Never leave a field green that is actually empty. */
-async function recheck(typed: { item: Item; value: string }[], summary: Summary): Promise<void> {
+async function recheck(typed: { item: Item; value: string }[]): Promise<void> {
   if (!typed.length) return;
-  const lost = () => typed.filter(({ item }) => item.els[0].isConnected && (item.els[0] as HTMLInputElement).value.trim() === "");
+  const lost = () => typed.filter(({ item }) => item.els[0].isConnected && !hasValue(item));
   await sleep(600);
   for (const { item, value } of lost()) await applyValue(item, value, null);
   await sleep(400);
-  for (const { item } of lost()) {
-    const amber = item.els[0].dataset.jpTone === "amber";
-    amber ? summary.amber-- : summary.green--;
-    delete item.els[0].dataset.jpFilled;
-    mark(item, "red", "The page cleared this field. Type it yourself");
-    summary.red.push({ label: labelOf(item), reason: "The page cleared this field. Type it yourself", item });
-  }
+  for (const { item } of lost()) needsYou(item, "The page cleared this field. Type it yourself");
 }
 
 async function attachResume(): Promise<void> {
   const item = pendingResume;
-  if (!item || !lastPanel) return;
+  if (!item) return;
   const resume = await ask<ResumeFile & { error?: string }>("jp-resume");
   if (resume?.b64 && (await applyValue(item, "resume", resume))) {
     pendingResume = null;
-    filledBy.set(item.els[0], { source: "profile", shown: currentValue(item) });
-    mark(item, "green", "Resume attached");
-    lastPanel.summary.red = lastPanel.summary.red.filter((r) => r.item !== item);
-    lastPanel.summary.green++;
+    filled(item, "profile", "green", "Resume attached");
     void audit("resume_attached", {});
-  }
-  showPanel(lastPanel.summary, lastPanel.notes);
+  } else needsYou(item, resume?.error ?? FAILED);
+  render();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -205,105 +192,51 @@ async function attachResume(): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 const MAX_AI_QUESTIONS = 8;
 
-async function runAi(queue: Item[], summary: Summary, notes: string[]): Promise<void> {
+async function runAi(queue: Item[]): Promise<void> {
   if (aiBusy) return;
   aiBusy = true;
   const job = jobContext(document);
   const list = queue.slice(0, MAX_AI_QUESTIONS);
-  const extra: string[] = [];
   let drafted = 0;
   let abstained = 0;
   try {
     for (const [i, item] of list.entries()) {
-      showPanel(summary, [...notes, ...extra, `Local AI is drafting answers (${i + 1} of ${list.length})…`]);
+      if (hasValue(item)) continue; // you answered it while the model was busy
+      panel.progress = `Local AI is drafting answers (${i + 1} of ${list.length})…`;
+      render();
       const el = item.els[0] as HTMLInputElement;
       const options = yesNoLabels(item.desc);
       const resp = await ask<{ error?: string; stop?: boolean; data?: AnswerResult } | undefined>("jp-answer", {
         question: cleanQuestion(item.desc.labels[0] ?? ""),
         field: { kind: item.desc.kind, max_length: el.maxLength > 0 ? el.maxLength : null, options: options ?? [] },
         job,
+        url: location.href.slice(0, 2000),
       });
-
-      if (!resp?.data && resp?.stop !== false) {
-        extra.push(`AI answers unavailable: ${resp?.error ?? "no response"}`);
+      if (hasValue(item)) continue; // never overwrite what you typed meanwhile
+      if ((!resp?.data && resp?.stop !== false) || resp.data?.status === "unavailable") {
+        panel.notes.push(`AI answers unavailable: ${resp?.data?.reason ?? resp?.error ?? "no response"}`);
         break;
       }
       const res: AnswerResult = resp.data ?? { status: "abstain", answer: "", citations: [], reason: resp.error ?? "" };
-      if (res.status === "unavailable") {
-        extra.push(`AI answers unavailable: ${res.reason}`);
-        break;
-      }
-      const entry = summary.red.find((r) => r.item === item);
       if (res.status === "answered") {
         const value = options ? optionValueFor(item.desc, res.answer) : res.answer;
         if (value !== null && (await applyValue(item, value, null))) {
-          if (entry) summary.red.splice(summary.red.indexOf(entry), 1);
-          filledBy.set(item.els[0], { source: "ai", shown: currentValue(item) });
-          const cites = res.citations.map((c) => c.id).join(", ");
-          mark(item, "amber", `AI draft from your profile (${cites}). Check it before submitting`);
-          summary.amber++;
+          filled(item, "ai", "amber", `AI draft from your profile (${res.citations.map((c) => c.id).join(", ")}). Check it before submitting`);
           drafted++;
           continue;
         }
       }
       abstained++;
-      const why = `AI left this blank: ${res.reason || "nothing in your profile supports an answer"}`;
-      if (entry) entry.reason = why;
-      else if ((item.els[0] as HTMLInputElement).required) {
-        mark(item, "red", why);
-        summary.red.push({ label: labelOf(item), reason: why, item });
-      }
+      if (item.desc.required) needsYou(item, `AI left this blank: ${res.reason || "nothing in your profile supports an answer"}`);
     }
   } finally {
-    aiBusy = false;
+    aiBusy = panel.busy = false;
+    panel.progress = "";
   }
-  if (drafted) extra.push(`${drafted} answer${drafted > 1 ? "s were" : " was"} drafted by your local AI from your profile only. Read each amber one: you are responsible for what you submit.`);
-  if (abstained) extra.push(`${abstained} question${abstained > 1 ? "s" : ""} the AI could not answer from your profile (left for you).`);
-  showPanel(summary, [...notes, ...extra]);
+  if (drafted) panel.notes.push(`${drafted} answer${drafted > 1 ? "s were" : " was"} drafted by your local AI from your profile only. Read each amber one: you are responsible for what you submit.`);
+  if (abstained) panel.notes.push(`${abstained} question${abstained > 1 ? "s" : ""} the AI could not answer from your profile (left for you).`);
+  render();
   void audit("ai_answers", { drafted, abstained, asked: list.length });
-}
-
-// ---------------------------------------------------------------------------------------------
-// Panel (shadow DOM so the page's CSS cannot touch it)
-// ---------------------------------------------------------------------------------------------
-
-function showPanel(s: Summary, notes: string[]): void {
-  lastPanel = { summary: s, notes };
-  let host = document.querySelector<HTMLElement>("[data-jobpilot-ui]");
-  if (!host) {
-    host = document.createElement("div");
-    host.setAttribute("data-jobpilot-ui", "1");
-    host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;";
-    // Closed: the page must not read which questions you left open. Test builds open it so tests can look inside.
-    panelRoot = host.attachShadow({ mode: __DEV__ ? "open" : "closed" });
-    document.documentElement.appendChild(host);
-  }
-  const root = panelRoot!;
-  // Only a real click counts. Otherwise the page's own scripts could press "Attach resume" for you.
-  const onClick = (id: string, fn: () => void) => root.getElementById(id)?.addEventListener("click", (e) => e.isTrusted && fn());
-  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  root.innerHTML = `
-    <style>
-      .p{font:13px/1.4 system-ui,sans-serif;background:#fff;color:#111;border:1px solid #d1d5db;border-radius:10px;
-         box-shadow:0 8px 24px rgba(0,0,0,.18);width:300px;max-height:60vh;overflow:auto;padding:12px}
-      .h{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:6px}
-      .c{display:flex;gap:10px;margin:6px 0}.c span{padding:2px 8px;border-radius:999px;color:#fff;font-size:12px}
-      .g{background:#16a34a}.a{background:#d97706}.r{background:#dc2626}
-      ul{margin:6px 0 0;padding-left:18px}li{margin:3px 0}small{color:#4b5563}
-      button{font:inherit;border:1px solid #d1d5db;background:#f9fafb;border-radius:6px;padding:3px 8px;cursor:pointer}
-      .n{background:#fef3c7;border-radius:6px;padding:6px;margin-top:6px}
-    </style>
-    <div class="p">
-      <div class="h"><span>JobPilot</span><span><button id="again">Re-run</button> <button id="x">✕</button></span></div>
-      <div class="c"><span class="g">${s.green} filled</span><span class="a">${s.amber} check</span><span class="r">${s.red.length} needs you</span></div>
-      ${pendingResume ? '<button id="resume">Attach resume</button><br>' : ""}
-      <small>Review everything, then submit yourself. JobPilot never clicks Submit.</small>
-      ${[unsaved, ...notes].filter(Boolean).map((n) => `<div class="n">${esc(n)}</div>`).join("")}
-      ${s.red.length ? `<ul>${s.red.map((r) => `<li><b>${esc(r.label)}</b><br><small>${esc(r.reason)}</small></li>`).join("")}</ul>` : ""}
-    </div>`;
-  onClick("x", () => host!.remove());
-  onClick("resume", () => void attachResume());
-  onClick("again", () => void run(true));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,8 +255,7 @@ function snapshot(): void {
   for (const item of collect(document)) {
     const value = currentValue(item).slice(0, 20000);
     const key = `${item.desc.name || item.desc.htmlId}|${labelOf(item)}`;
-    const by = filledBy.get(item.els[0]);
-    if (value) answers.set(key, { label: labelOf(item).slice(0, 1000), value, source: by && by.shown === value ? by.source : "you" });
+    if (value) answers.set(key, { label: labelOf(item).slice(0, 1000), value, source: sourceOf(item) || "you" });
     else answers.delete(key);
   }
 }
@@ -337,16 +269,25 @@ function submitClicked(): void {
   const already = saysSubmitted(document.body.innerText);
   const application = { url: location.href.split("#")[0].slice(0, 2000), title, company, answers: [...answers.values()].slice(0, 300) };
   void ask<boolean | { error: string }>("jp-attempt", { application }).then((saved) => {
-    unsaved = saved === true ? "" : "This application is not saved to your history yet: the backend is not running. It will be saved once you start it, if the browser stays open.";
-    if (lastPanel) showPanel(lastPanel.summary, lastPanel.notes);
+    panel.sticky = saved === true ? "" : "This application is not saved to your history yet: the backend is not running. It will be saved once you start it, if the browser stays open.";
+    render();
   });
   if (!already) void watchForConfirmation();
+}
+
+async function confirmed(): Promise<void> {
+  const r = await ask<{ ok: boolean; queue: QueueInfo | null }>("jp-confirmed");
+  if (!r?.ok) return;
+  panel.queue = r.queue;
+  panel.done = true;
+  panel.notes = ["Saved to your applications."];
+  if (r.queue) render();
 }
 
 async function watchForConfirmation(): Promise<void> {
   for (let i = 0; i < 60; i++) {
     await sleep(1000);
-    if (saysSubmitted(document.body.innerText)) return void ask("jp-confirmed");
+    if (saysSubmitted(document.body.innerText)) return confirmed();
   }
 }
 
@@ -363,6 +304,23 @@ function watchSubmit(): void {
   );
   // Pressing Enter in a field submits without a click on the button.
   document.addEventListener("submit", (e) => e.isTrusted && !NOT_SUBMIT.test(((e as SubmitEvent).submitter as HTMLElement | null)?.innerText ?? "") && submitClicked(), true);
+}
+
+/** Keep the lists current while you work through them. */
+function watchEdits(): void {
+  let t = 0;
+  const check = (e: Event) => {
+    if (!e.isTrusted || (e.target as Element | null)?.closest?.("[data-jobpilot-ui]")) return;
+    clearTimeout(t);
+    t = window.setTimeout(() => !running && noticeEdits() && !panel.done && render(), 300);
+  };
+  for (const type of ["change", "focusout", "click"]) document.addEventListener(type, check, true);
+  // Some pages do not finish drawing in a background tab. Try what failed once more when you look at it.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !failedWhileHidden) return;
+    failedWhileHidden = false;
+    void run(true);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -395,10 +353,11 @@ async function boot(): Promise<void> {
   });
 
   watchSubmit();
+  watchEdits();
   const settings = await ask<Begin>("jp-begin");
   await settled();
   // Submitting often leads to a new "thank you" page.
-  if (saysSubmitted(document.body?.innerText ?? "")) void ask("jp-confirmed");
+  if (saysSubmitted(document.body?.innerText ?? "")) void confirmed();
   if (!settings.autofillOnOpen) return;
   void run(false);
   // Multi-step / SPA forms: new fields appear later. Fill only the new ones.

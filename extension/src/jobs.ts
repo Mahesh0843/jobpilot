@@ -5,7 +5,7 @@ import { el } from "./ui";
 
 interface Job {
   id: number; company: string; title: string; location: string; apply_url: string; posted_at: string; first_seen: number;
-  salary_min: number | null; salary_max: number | null; currency: string; score: number; reasons: string[]; matched: string[]; missing: string[];
+  salary_min: number | null; salary_max: number | null; currency: string; score: number; reasons: string[]; matched: string[]; missing: string[]; application: string;
 }
 interface Source { id: number; ats: string; token: string; jobs: number; error: string }
 interface Match { jobs: Job[]; matching: number; total: number; hidden: Record<string, number> }
@@ -43,6 +43,21 @@ async function showSources(): Promise<Source[]> {
   return src;
 }
 
+const APPLIED: Record<string, string> = { queued: "In your queue", skipped: "", submit_clicked: "Applied", submitted: "Applied", not_submitted: "Tried before" };
+let shown: Job[] = [];
+
+/** Returns what to tell you. Jobs you already queued or applied to are left out by the backend. */
+async function enqueue(jobs: Job[]): Promise<string> {
+  const scores = Object.fromEntries(jobs.map((j) => [j.id, j.score]));
+  const r = await api<{ added: number; already: { title: string; status: string }[] }>("POST", "/queue", { job_ids: jobs.map((j) => j.id), scores });
+  for (const j of jobs) j.application = r.already.find((x) => x.title === j.title)?.status ?? "queued";
+  draw();
+  return `${r.added} added to your queue.${r.already.length ? ` ${r.already.length} left out: already queued or applied (${r.already.slice(0, 3).map((x) => x.title).join(", ")}).` : ""}`;
+}
+
+let lastVisit = 0;
+const draw = () => $<HTMLElement>("jobs").replaceChildren(...shown.map((j) => jobCard(j, lastVisit)));
+
 function jobCard(j: Job, lastVisit: number): HTMLElement {
   const open = el("button", "", "Open application");
   open.onclick = () => /^https:\/\//.test(j.apply_url) && void chrome.tabs.create({ url: j.apply_url });
@@ -51,7 +66,10 @@ function jobCard(j: Job, lastVisit: number): HTMLElement {
   if (j.salary_max) info.append(el("div", "", `${j.currency} ${(j.salary_min ?? 0).toLocaleString()} to ${j.salary_max.toLocaleString()} a year`));
   info.append(el("ul", "", "", ...j.reasons.map((r) => el("li", "", r))));
   info.append(...j.matched.map((t) => el("span", "tag", `✓ ${t}`)), ...j.missing.slice(0, 8).map((t) => el("span", "tag miss", `${t}?`)));
-  return el("div", "job", "", el("div", "score", String(j.score)), info, el("div", "", "", open));
+  const mark = j.application in APPLIED ? APPLIED[j.application] : j.application ? "Applied" : "";
+  const add = el("button", "primary", "Add to queue");
+  add.onclick = () => guard(add, async () => void ($<HTMLElement>("bulkStatus").textContent = await enqueue([j])));
+  return el("div", "job", "", el("div", "score", String(j.score)), info, el("div", "", "", mark ? el("span", "tag", mark) : add, el("br"), open));
 }
 
 async function find(): Promise<void> {
@@ -65,7 +83,10 @@ async function find(): Promise<void> {
   const m = await api<Match>("POST", "/jobs/match", { filters });
   const hidden = Object.entries(m.hidden).map(([k, n]) => `${n} ${k.toLowerCase()}`).join("; ");
   $<HTMLElement>("summary").textContent = `${m.matching} of ${m.total} jobs match${m.matching > m.jobs.length ? ` (best ${m.jobs.length} shown)` : ""}.${hidden ? ` Hidden: ${hidden}.` : ""}`;
-  $<HTMLElement>("jobs").replaceChildren(...m.jobs.map((j) => jobCard(j, jobsSeenAt)));
+  shown = m.jobs;
+  lastVisit = jobsSeenAt;
+  draw();
+  $<HTMLElement>("bulk").hidden = !shown.length;
   await chrome.storage.local.set({ jobsSeenAt: Date.now() / 1000 });
   status("");
 }
@@ -93,6 +114,11 @@ async function init(): Promise<void> {
     await showSources();
   });
   go.onclick = () => guard(go, find);
+  const all = $<HTMLButtonElement>("addAll");
+  all.onclick = () => guard(all, async () => {
+    const pick = shown.filter((j) => j.score >= Number($("min").value) && (!j.application || j.application === "skipped")).slice(0, 20);
+    $<HTMLElement>("bulkStatus").textContent = pick.length ? await enqueue(pick) : "No new jobs with that score.";
+  });
   await guard(go, async () => void (await showSources()));
 }
 void init();

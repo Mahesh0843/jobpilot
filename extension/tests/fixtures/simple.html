@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Job Application for something</title></head><body><form action="thanks.html">
+<label for="fn">First Name</label><input id="fn" name="fn"><label for="ln">Last Name</label><input id="ln" name="ln"><label for="em">Email</label><input id="em" name="em">
+<label for="ph">Phone</label><input id="ph" name="ph" type="tel"><label for="q">Which team interests you most and why? *</label><textarea id="q" name="q" required></textarea><button>Submit application</button></form>
+<script>ph.addEventListener("input",()=>{const d=ph.value.replace(/\D/g,"");ph.value="+"+d.slice(0,2)+" "+d.slice(2,7)+" "+d.slice(7)})</script></body></html>

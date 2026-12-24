@@ -13,7 +13,8 @@ Sections 0 to 11 are the original plan. Where they differ from this section, thi
 | M3 screening answers | Done for questions, tested with fake models only. Cover letters and bullet suggestions are not built |
 | M4 discovery and matching | Done |
 | Application record | Done early (part of M6), because M5 needs it |
-| M5 review queue, M6 tracker and reminders, M7 Workday | Next |
+| M5 review queue | Done |
+| M6 tracker and reminders, M7 Workday | Next |
 
 **Architecture as built**
 - **Backend owns all private data:** `vault.sqlite3` (profile, resume, applications, audit trail), AES-256-GCM per record, key in the system keychain. Public job listings are in a separate, unencrypted `jobs.sqlite3`.
@@ -21,6 +22,7 @@ Sections 0 to 11 are the original plan. Where they differ from this section, thi
 - **Content script** finds fields, types values, shows the panel, and records what was in the form when you click Submit.
 - **Pages:** Options, Jobs and Applications are plain TypeScript extension pages. There is no separate React dashboard, and `field-mapper` is `extension/src/mapper.ts`, not a package.
 - **LangGraph** is used for screening answers only. Parsing and matching are plain code.
+- **Review queue:** jobs are pre-filled in at most five background tabs. There is no "Approve & Submit" button (it was in the plan): your click on the site's own Submit button is the approval. It is one click either way, JobPilot never presses Submit, and a real click works more reliably. Batch submission and full auto are still not built.
 - **One list of blocked sites:** `shared/denied-hosts.json`, used by both sides.
 - **Not built, on purpose:** profile versions and a hash-chained audit log. Records are authenticated by the encryption instead.
 

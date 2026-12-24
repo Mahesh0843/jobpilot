@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>JobPilot: review queue</title>
+<style>
+  body{font:14px/1.45 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111} h1{font-size:20px} h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #e5e7eb;padding-bottom:4px} small{color:#6b7280}
+  button,select{font:inherit;padding:6px 12px;border:1px solid #d1d5db;background:#f9fafb;border-radius:6px;cursor:pointer;margin:4px 6px 0 0} button:disabled{opacity:.5} .primary{background:#2563eb;color:#fff;border-color:#2563eb}
+  .job{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:center;border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;margin:8px 0} .score{font-size:18px;font-weight:700;text-align:center} .t{font-weight:600;overflow-wrap:anywhere}
+  .state{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12px;margin-top:4px;background:#f3f4f6;color:#374151} .ready{background:#dcfce7;color:#166534} .you{background:#fee2e2;color:#991b1b} .busy{background:#e0f2fe;color:#075985}
+</style></head><body>
+<h1>Review queue</h1>
+<p><a href="options.html">Profile</a> · <a href="jobs.html">Find jobs</a> · <a href="applications.html">Your applications</a></p>
+<small>JobPilot opens each form in a background tab and fills it. You check it and click the site's own Submit button. Nothing is ever submitted for you.</small>
+<h2>Prepare</h2>
+<label for="n">Open and fill the next</label> <select id="n"><option>1</option><option selected>3</option><option>5</option></select>
+<button class="primary" id="prepare">Prepare</button><span id="status" role="status"></span><br>
+<label><input type="checkbox" id="attach"> Attach my resume while preparing. <small>Many sites send the file to the employer as soon as it is attached, even if you never submit.</small></label>
+<h2>Jobs <span id="count"></span></h2><div id="list"></div>
+<script src="queue.js"></script></body></html>

@@ -51,6 +51,8 @@ export interface Settings {
   /** Draft answers to unmapped screening questions with the local AI (needs the backend). Off by default. */
   useAiAnswers: boolean;
   llmModel: string;
+  /** Attach the resume when a job is prepared from the queue. Off by default: many sites upload it at once. */
+  attachInQueue: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   useLlm: false,
   useAiAnswers: false,
   llmModel: "qwen2.5:7b",
+  attachInQueue: false,
 };
 
 export function emptyProfile(): Profile {

@@ -88,7 +88,7 @@ function fromBase64(b64: string): Uint8Array {
   return out;
 }
 
-function readSettings(): Settings {
+function readSettings(): Omit<Settings, "attachInQueue"> {
   return {
     autofillOnOpen: $<HTMLInputElement>("auto").checked,
     backendUrl: $<HTMLInputElement>("backendUrl").value.trim() || "http://127.0.0.1:8765",
@@ -189,12 +189,12 @@ async function init(): Promise<void> {
     });
 
   $("connect").addEventListener("click", async () => {
-    await saveSettings(readSettings());
+    await saveSettings({ ...(await getSettings()), ...readSettings() });
     await connect();
   });
 
   on("save", "status", async () => {
-    await saveSettings(readSettings());
+    await saveSettings({ ...(await getSettings()), ...readSettings() });
     const next = collect(profile);
     await saveProfile(next);
     profile = next;

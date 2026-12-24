@@ -202,22 +202,10 @@ function setNative(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElemen
   else el.value = value;
 }
 
-/** True if the user (or the page) already put something here. We never overwrite that. */
-export function isFilledByOthers(item: Item): boolean {
-  const el = item.els[0];
-  if (el.dataset.jpFilled === "1") return false;
-  if (item.combo) return comboValue(el as HTMLInputElement) !== "";
-  switch (item.desc.kind) {
-    case "select":
-      return (el as HTMLSelectElement).selectedIndex > 0 && (el as HTMLSelectElement).value !== "";
-    case "radio":
-    case "checkbox":
-      return item.els.some((e) => (e as HTMLInputElement).checked);
-    case "file":
-      return ((el as HTMLInputElement).files?.length ?? 0) > 0;
-    default:
-      return (el as HTMLInputElement).value.trim() !== "";
-  }
+/** Does the field hold a value? A dropdown still on its first option does not count: that is the page's default. */
+export function hasValue(item: Item): boolean {
+  if (item.desc.kind === "select" && !item.combo && (item.els[0] as HTMLSelectElement).selectedIndex <= 0) return false;
+  return currentValue(item) !== "";
 }
 
 function b64ToFile(r: ResumeFile): File {
@@ -231,9 +219,7 @@ function b64ToFile(r: ResumeFile): File {
 export async function applyValue(item: Item, value: string, resume: ResumeFile | null): Promise<boolean> {
   const el = item.els[0];
   if (item.combo) {
-    const ok = await comboSelect(el as HTMLInputElement, value, item.combo.query);
-    if (ok) el.dataset.jpFilled = "1";
-    return ok;
+    return comboSelect(el as HTMLInputElement, value, item.combo.query);
   }
   switch (item.desc.kind) {
     case "text":
@@ -267,7 +253,6 @@ export async function applyValue(item: Item, value: string, resume: ResumeFile |
     default:
       return false;
   }
-  el.dataset.jpFilled = "1";
   return true;
 }
 
@@ -286,6 +271,16 @@ export function mark(item: Item, tone: Tone, reason: string | undefined): void {
     box.style.outline = `2px solid ${COLORS[tone]}`;
     box.style.outlineOffset = "2px";
     if (reason) box.title = `JobPilot: ${reason}`;
+  }
+}
+
+export function unmark(item: Item): void {
+  for (const el of item.els) {
+    for (const e of new Set([el, item.combo ? comboBox(el as HTMLInputElement) : el])) {
+      delete e.dataset.jpTone;
+      e.style.outline = e.style.outlineOffset = "";
+      if (e.title.startsWith("JobPilot: ")) e.removeAttribute("title");
+    }
   }
 }
 

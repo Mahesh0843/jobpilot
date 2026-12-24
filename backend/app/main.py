@@ -21,7 +21,7 @@ from .jobstore import JobStore
 from .match import rank
 from .extract import MAX_BYTES, ExtractError, extract
 from .parser import parse_resume
-from .vault import STATUSES, Vault, VaultError
+from .vault import STATUSES, Vault, VaultError, same_job
 
 HOME = Path(os.environ.get("JOBPILOT_HOME", Path.home() / ".jobpilot"))
 TOKEN_FILE = HOME / "token"
@@ -67,6 +67,7 @@ class AnswerIn(BaseModel):
     job: JobIn = Field(default_factory=JobIn)
     profile: dict | None = None  # default: the stored profile
     model: str = Field(default="qwen2.5:7b", max_length=80)
+    url: str = Field(default="", max_length=2000)  # the form's address: finds the queued job, whose ad is complete
 
 
 Words = list[str]
@@ -114,6 +115,11 @@ class ApplicationIn(BaseModel):
     title: str = Field(default="", max_length=300)
     company: str = Field(default="", max_length=200)
     answers: list[AnswerRecord] = Field(default_factory=list, max_length=300)
+
+
+class QueueIn(BaseModel):
+    job_ids: list[int] = Field(min_length=1, max_length=50)
+    scores: dict[int, int] = Field(default_factory=dict, max_length=50)
 
 
 class ApplicationPatch(BaseModel):
@@ -221,6 +227,9 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
     @app.post("/answer", dependencies=[Depends(auth)])
     def answer(req: AnswerIn) -> dict:
         chat = (chat_factory or default_chat)(req.model)
+        queued = vault.find(req.url) if req.url else None  # many forms do not repeat the job ad
+        if queued and queued.get("description"):
+            req.job = JobIn(title=queued["title"][:300], company=queued["company"][:200], description=queued["description"])
         result = answer_question(
             question=req.question,
             field_kind=req.field.kind,
@@ -267,7 +276,19 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
 
     @app.post("/jobs/match", dependencies=[Depends(auth)])
     def match_jobs(req: MatchIn) -> dict:
-        return rank(store.jobs(), stored_profile(req.profile), req.filters.model_dump(), req.limit)
+        res = rank(store.jobs(), stored_profile(req.profile), req.filters.model_dump(), req.limit)
+        apps = vault.applications()
+        for j in res["jobs"]:
+            j["application"] = next((a["status"] for a in apps if same_job(a["url"], j["apply_url"] or j["url"])), "")
+        return res
+
+    @app.post("/queue", dependencies=[Depends(auth)])
+    def enqueue(req: QueueIn) -> dict:
+        jobs = [{"url": j["apply_url"] or j["url"], "title": j["title"], "company": j["company"], "location": j["location"], "score": req.scores.get(j["id"], 0),
+                 "description": j["description"][:12000]} for j in store.some(req.job_ids)]
+        res = vault.enqueue(jobs)
+        audit("queued", added=res["added"], already=len(res["already"]))
+        return res
 
     @app.delete("/jobs", dependencies=[Depends(auth)])
     def wipe_jobs() -> dict:
@@ -307,7 +328,7 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
 
     @app.get("/applications", dependencies=[Depends(auth)])
     def applications() -> list[dict]:
-        return vault.applications()
+        return [{k: v for k, v in a.items() if k != "description"} for a in vault.applications()]
 
     @app.post("/applications", dependencies=[Depends(auth)])
     def add_application(req: ApplicationIn) -> dict:
@@ -321,7 +342,7 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
         if not a:
             raise HTTPException(404, "No such application")
         audit("application_" + (req.status or "note"))
-        return a
+        return {k: v for k, v in a.items() if k != "description"}
 
     @app.delete("/applications/{app_id}", dependencies=[Depends(auth)])
     def delete_application(app_id: str) -> dict:

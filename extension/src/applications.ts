@@ -3,7 +3,7 @@ import { api } from "./api";
 import { el } from "./ui";
 
 interface Application {
-  id: string; created_at: string; url: string; title: string; company: string; status: string;
+  id: string; created_at: string; submitted_at?: string; url: string; title: string; company: string; status: string;
   answers: { label: string; value: string; source: string }[];
 }
 const STATUS: Record<string, string> = {
@@ -26,7 +26,7 @@ function card(a: Application): HTMLElement {
   if (/^https?:\/\//.test(a.url)) link.href = a.url;
   link.target = "_blank";
   link.rel = "noreferrer";
-  const info = el("div", "", "", link, el("br"), el("small", "", [a.company, new Date(a.created_at).toLocaleString()].filter(Boolean).join(" · ")));
+  const info = el("div", "", "", link, el("br"), el("small", "", [a.company, new Date(a.submitted_at ?? a.created_at).toLocaleString()].filter(Boolean).join(" · ")));
   const rows = a.answers.map((x) => el("tr", "", "", el("td", "", x.label), el("td", "", x.value), el("td", "", SOURCE[x.source] ?? x.source)));
   return el("div", "app", "", el("div", "top", "", info, pick, del), el("details", "", "", el("summary", "", `${a.answers.length} answers sent`), el("table", "", "", ...rows)));
 }
@@ -41,7 +41,9 @@ async function attempt(fn: () => Promise<unknown>): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  const list = await api<Application[]>("GET", "/applications");
+  const list = (await api<Application[]>("GET", "/applications"))
+    .filter((a) => a.status !== "queued" && a.status !== "skipped")
+    .sort((a, b) => (b.submitted_at ?? b.created_at).localeCompare(a.submitted_at ?? a.created_at));
   document.getElementById("list")!.replaceChildren(...(list.length ? list.map(card) : [el("p", "", "Nothing yet. Applications appear here after you submit a form.")]));
 }
 void attempt(load);

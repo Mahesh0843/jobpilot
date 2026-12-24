@@ -1,6 +1,7 @@
 // Background worker: the only part that holds your profile. Pages get single field values, never the whole profile,
 // the backend token, or the resume (except when you attach it).
 import { cityOf, type FieldDescriptor } from "./mapper";
+import { entryFor, inOrder, mine, next, prepare, reported, show, submitted, waitingCount } from "./queue";
 import { ApiError, api } from "./api";
 import { classify, resolve } from "./mapper";
 import { isDeniedHost } from "./profile";
@@ -68,9 +69,11 @@ const CONFIRM_WITHIN = 10 * 60_000;
 
 const handlers: Record<string, (msg: any, tab: number) => Promise<unknown>> = {
   /** What the page needs to know before filling: no personal values. */
-  async "jp-begin"() {
+  async "jp-begin"(_msg, tab) {
     const s = await getSettings();
-    const base = { autofillOnOpen: s.autofillOnOpen, useAiAnswers: s.useAiAnswers, hasProfile: false, error: "" };
+    const q = await mine(tab);
+    // Preparing a job from the queue is your request to fill it, whatever the autofill setting says.
+    const base = { attachResume: !!q?.attachResume, queue: q ? { title: q.title, company: q.company, left: await waitingCount(tab) } : null, autofillOnOpen: s.autofillOnOpen || !!q, useAiAnswers: s.useAiAnswers, hasProfile: false, error: "" };
     try {
       const { profile } = await getPrivate();
       return { ...base, hasProfile: !!profile?.basics.name };
@@ -95,16 +98,19 @@ const handlers: Record<string, (msg: any, tab: number) => Promise<unknown>> = {
 
   async "jp-answer"(msg) {
     if (!(await getSettings()).useAiAnswers) return { error: "AI answers are turned off in Options.", stop: true };
+    return inOrder("ai", async () => {
+    // One question at a time: a local model answering several tabs at once would time out on all of them.
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 280_000);
     try {
-      return { data: await api("POST", "/answer", { question: msg.question, field: msg.field, job: msg.job, model: (await getSettings()).llmModel }, ctl.signal) };
+      return { data: await api("POST", "/answer", { question: msg.question, field: msg.field, job: msg.job, url: msg.url, model: (await getSettings()).llmModel }, ctl.signal) };
     } catch (e) {
       // One question the backend refuses must not stop the others.
       return { error: (e as Error).message, stop: !(e instanceof ApiError) || e.status !== 422 };
     } finally {
       clearTimeout(timer);
     }
+    });
   },
 
   async "jp-audit"({ action, url, detail }) {
@@ -113,7 +119,9 @@ const handlers: Record<string, (msg: any, tab: number) => Promise<unknown>> = {
 
   /** Submit was clicked: keep exactly what was in the form. */
   async "jp-attempt"({ application }, tab) {
-    return write({ path: "/applications", body: application, tab });
+    const saved = await write({ path: "/applications", body: application, tab });
+    await submitted(tab, "clicked");
+    return saved;
   },
 
   /** The page says the application arrived. Only counts right after a Submit in the same tab. */
@@ -121,14 +129,39 @@ const handlers: Record<string, (msg: any, tab: number) => Promise<unknown>> = {
     const key = `attempt-${tab}`;
     await chain;
     const { [key]: a } = await chrome.storage.session.get(key);
-    if (!a || Date.now() - a.at > CONFIRM_WITHIN) return false;
+    if (!a || Date.now() - a.at > CONFIRM_WITHIN) return { ok: false, queue: null };
     await api("PATCH", `/applications/${a.id}`, { status: "submitted" });
     await chrome.storage.session.remove(key);
-    return true;
+    await submitted(tab, "confirmed");
+    const q = await entryFor(tab);
+    return { ok: true, queue: q ? { title: q.title, company: q.company, left: await waitingCount(tab) } : null };
   },
 };
 
+Object.assign(handlers, {
+  async "jp-report"({ report }: any, tab: number) {
+    await reported(tab, report);
+  },
+  /** "Next job" in the panel. */
+  async "jp-next"(_msg: unknown, tab: number) {
+    return next(tab);
+  },
+});
+
+/** Requests from JobPilot's own pages only. */
+const pageHandlers: Record<string, (msg: any) => Promise<unknown>> = {
+  "jp-q-prepare": ({ ids, attachResume }) => prepare(ids, !!attachResume),
+  "jp-q-show": ({ id }) => show(id),
+};
+
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
+  const own = !!sender.url?.startsWith(chrome.runtime.getURL(""));
+  const p = pageHandlers[msg?.type];
+  if (p) {
+    if (!own || sender.id !== chrome.runtime.id) return;
+    p(msg).then(send, (e) => send({ error: (e as Error).message }));
+    return true;
+  }
   const h = handlers[msg?.type];
   const from = sender.url ? new URL(sender.url).hostname : "";
   if (!h || sender.id !== chrome.runtime.id || sender.tab?.id === undefined || isDeniedHost(from)) return;

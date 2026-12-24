@@ -14,7 +14,7 @@
   .src{display:flex;justify-content:space-between;align-items:center} .err{color:#b91c1c} #status{margin-left:8px}
 </style></head><body>
 <h1>Jobs that match your profile</h1>
-<p><a href="options.html">← Profile</a> · <a href="applications.html">Your applications</a></p>
+<p><a href="options.html">← Profile</a> · <a href="queue.html">Review queue</a> · <a href="applications.html">Your applications</a></p>
 <small>Listings come from official public job APIs only. For LinkedIn, Naukri or Indeed, search on their site and apply there yourself.</small>
 
 <h2>Company job boards</h2>
@@ -34,5 +34,6 @@
 <label style="font-weight:400"><input type="checkbox" id="remote"> Include remote jobs open to my location</label>
 <button class="primary" id="go">Find matching jobs</button><span id="status" role="status"></span>
 
-<h2>Matches</h2><div id="summary"></div><div id="jobs"></div>
+<h2>Matches</h2><div id="summary"></div>
+<div id="bulk" hidden><button id="addAll">Add to queue</button> every job below scoring at least <input id="min" type="number" min="0" max="100" value="50" style="width:70px" aria-label="Minimum score"> <small>(20 at a time)</small> <span id="bulkStatus" role="status"></span></div><div id="jobs"></div>
 <script src="jobs.js"></script></body></html>
