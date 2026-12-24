@@ -104,7 +104,10 @@ try {
     check("last name", await val(page, "#last_name"), "Kumar Reddy");
     check("email", await val(page, "#email"), "ravi@example.com");
     check("phone", await val(page, "#phone"), "+91 9800000010");
-    check("resume attached", await page.$eval("#resume", (e) => e.files[0]?.name ?? null), "Ravi_Kumar.pdf");
+    check("resume NOT attached just by opening the page", await page.$eval("#resume", (e) => e.files.length), 0);
+    await page.evaluate(() => document.querySelector("[data-jobpilot-ui]").shadowRoot.getElementById("resume").click());
+    await page.waitForFunction(() => document.querySelector("#resume").files.length === 1);
+    check("resume attached after your click", await page.$eval("#resume", (e) => e.files[0]?.name ?? null), "Ravi_Kumar.pdf");
     check("cover letter NOT attached", await page.$eval("#cover_letter", (e) => e.files.length), 0);
     check("linkedin", await val(page, "#q1"), "https://linkedin.com/in/ravi");
     check("current company", await val(page, "#q2"), "Acme Tech");
@@ -140,7 +143,7 @@ try {
   console.log("\nLever-style form");
   {
     const page = await open("lever-like.html");
-    check("resume attached", await page.$eval('input[name="resume"]', (e) => e.files[0]?.name ?? null), "Ravi_Kumar.pdf");
+    check("resume waits for your click", await page.$eval('input[name="resume"]', (e) => e.files.length), 0);
     check("full name", await val(page, 'input[name="name"]'), "Ravi Kumar Reddy");
     check("email", await val(page, 'input[name="email"]'), "ravi@example.com");
     check("current company", await val(page, 'input[name="org"]'), "Acme Tech");
@@ -167,8 +170,38 @@ try {
     check("step 2 city filled after reveal", await val(page, "#c"), "Hyderabad");
     check("step 2 notice select", await val(page, "#np"), "60 days");
     check("password field never touched", await val(page, "#pw"), "");
+    await page.waitForFunction(() => /password/i.test(document.querySelector("[data-jobpilot-ui]").shadowRoot.textContent), null, { timeout: 5000 }).catch(() => {});
     check("panel tells user to enter password", /password/i.test(await panel(page)), true);
     check("form NOT submitted", await page.evaluate(() => window.__submitted ?? false), false);
+    await page.close();
+  }
+
+  // ------------------------------------------------------------------ Searchable dropdowns
+  console.log("\nSearchable dropdowns (live Greenhouse behaviour)");
+  {
+    const page = await open("combobox.html");
+    await page.waitForFunction(() => /needs you/.test(document.querySelector("[data-jobpilot-ui]").shadowRoot.textContent), null, { timeout: 15000 });
+    const sel = (id) => page.evaluate((i) => window["sel_" + i] ?? null, id);
+    check("country really selected", await sel("country"), "India+91");
+    check("city searched and matched on state", await sel("city"), "Hyderabad, Telangana, India");
+    check("sponsorship selected, amber", [await sel("visa"), await tone(page, "#visa")], ["No", "amber"]);
+    check("employer-agreement question left blank + red", [await sel("agree"), await val(page, "#agree"), await tone(page, "#agree")], [null, "", "red"]);
+    check("gender = decline", await sel("gender"), "Decline To Self Identify");
+    check("selection the page did not accept is red, never green", await tone(page, "#broken"), "red");
+    await page.evaluate(() => document.querySelector("[data-jobpilot-ui]").shadowRoot.getElementById("again").click());
+    await page.waitForTimeout(4500);
+    check("Re-run keeps selected dropdowns green", [await tone(page, "#country"), await tone(page, "#gender")], ["green", "green"]);
+    check("no text left behind in dropdown inputs", await page.$$eval("input[role=combobox]", (e) => e.map((x) => x.value).join("")), "");
+    check("hidden helper inputs untouched", await page.$$eval(".requiredInput", (e) => e.map((x) => x.value).join("")), "");
+    check("form NOT submitted", await page.evaluate(() => window.__submitted ?? false), false);
+    await page.close();
+  }
+
+  console.log("\nPage that wipes early input");
+  {
+    const page = await open("hydrate.html");
+    check("name and email survive", [await val(page, "#fn"), await val(page, "#ln"), await val(page, "#em")], ["Ravi", "Kumar Reddy", "ravi@example.com"]);
+    check("a field the page keeps clearing is red, never green", [await val(page, "#hostile"), await tone(page, "#hostile")], ["", "red"]);
     await page.close();
   }
 } finally {

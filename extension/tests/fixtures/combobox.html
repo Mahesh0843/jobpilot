@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Searchable dropdowns (modeled on live Greenhouse markup)</title></head><body>
+<!-- Decoy: a phone country picker that keeps its options in the page all the time -->
+<ul role="listbox" id="decoy" style="height:0;overflow:hidden"><li role="option">India+91</li><li role="option">Yes</li><li role="option">No</li></ul>
+<form onsubmit="window.__submitted=true;return false;">
+  <label for="fn">First Name*</label><input id="fn"><br><label for="em">Email*</label><input id="em"><br>
+  <div id="host"></div><button>Submit application</button>
+</form>
+<script>
+// Like react-select: opens on click only, listbox exists only while open, typed text alone is NOT a selection.
+const F=[["country","Country*",["India+91","British Indian Ocean Territory+246","United States+1"]],
+ ["city","Location (City)*",null],
+ ["visa","Will you now or in the future require sponsorship for a visa?*",["Yes","No"]],
+ ["agree","Are you subject to any employment agreements with your current employer?*",["Yes","No"]],
+ ["gender","Gender",["Male","Female","Decline To Self Identify"]],
+ ["broken","Veteran Status",["I am a veteran","I don't wish to answer"]]];
+for(const [id,label,opts] of F){const d=document.createElement("div");
+ d.innerHTML=`<label id="${id}-label" for="${id}">${label}</label><div class="select__control" style="border:1px solid #999;padding:6px;width:320px"><div class="select__value"></div><input id="${id}" role="combobox" aria-expanded="false" aria-labelledby="${id}-label" aria-required="${label.endsWith("*")}" type="text" autocomplete="off"></div><input required aria-hidden="true" tabindex="-1" class="requiredInput" style="opacity:0;width:100%">`;
+ host.append(d);const c=d.querySelector(".select__control"),i=d.querySelector("input"),v=d.querySelector(".select__value");let lb=null;
+ const shut=()=>{lb?.remove();lb=null;i.setAttribute("aria-expanded","false");i.removeAttribute("aria-controls")};
+ const show=list=>{lb.innerHTML="";for(const o of list){const e=document.createElement("div");e.setAttribute("role","option");e.textContent=o;
+   e.onclick=()=>{if(id!=="broken")v.innerHTML=`<div class="select__single-value">${id==="country"?o.replace(/^.*\+/,"+"):o}</div>`;i.value="";window["sel_"+id]=o;shut()};lb.append(e)}};
+ c.onclick=()=>{if(lb)return;lb=document.createElement("div");lb.id="lb-"+id;lb.setAttribute("role","listbox");d.append(lb);i.setAttribute("aria-controls",lb.id);i.setAttribute("aria-expanded","true");show(opts||[])};
+ i.oninput=()=>{if(!opts&&lb&&i.value)setTimeout(()=>lb&&show(["Hyderabad, Sindh, Pakistan","Hyderabad, Telangana, India"]),400)};
+ i.onblur=()=>setTimeout(shut,10);i.onkeydown=e=>{if(e.key==="Escape")shut()}}
+</script></body></html>

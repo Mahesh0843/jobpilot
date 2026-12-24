@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Page that wipes early input while loading</title></head><body><form>
+<label for="fn">First Name*</label><input id="fn"><label for="ln">Last Name*</label><input id="ln"><label for="em">Email*</label><input id="em"><label for="hostile">City</label><input id="hostile"></form>
+<script>const w=()=>["fn","ln","em"].forEach(i=>document.getElementById(i).value="");setTimeout(w,900);
+hostile.addEventListener("input",()=>setTimeout(()=>hostile.value="",50));</script></body></html>

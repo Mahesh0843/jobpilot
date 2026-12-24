@@ -34,6 +34,10 @@ Never drafted by AI: salary/CTC, notice period, work authorization, diversity qu
 Colors: green = filled from your profile; amber = filled but please confirm (legal answers, saved answers); red = left blank, needs you.
 Existing text you typed is never overwritten. Click **Re-run** in the panel after editing your profile.
 
+## Your resume needs one extra click
+
+Many sites upload a file to the employer the moment it is attached, before you press Submit. So opening a page never attaches your resume: click **Attach resume** in the panel (or the toolbar icon).
+
 ## What it will not do
 
 - Submit, tick consent/agreement checkboxes, type passwords, or solve CAPTCHAs.
@@ -43,9 +47,9 @@ Existing text you typed is never overwritten. Click **Re-run** in the panel afte
 ## Develop
 
 ```bash
-npm test          # 74 unit tests: field mapper, profile editor, AI-question detection
+npm test          # 85 unit tests: field mapper, profile editor, AI-question detection
 npm run typecheck
-npm run e2e       # real Chromium: autofill on fixture forms (47) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27)
+npm run e2e       # real Chromium: autofill on fixture forms (60) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27)
 ```
 
 Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `src/content.ts` (page logic and panel),
@@ -53,7 +57,8 @@ Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `
 
 ## Known limitations of this prototype
 
-- Fixtures are *approximations* of real ATS markup, not captured pages. Real sites will surface mapping gaps; each one becomes a new test.
+- Checked against live Greenhouse forms (GitLab, Figma, Cloudflare) with nothing submitted. Lever and Ashby forms are only tested on fixtures: their robots.txt rules out automated testing.
+- The city search on Greenhouse is only tested on a fixture.
 - Profile and resume are stored unencrypted in `chrome.storage.local` (encryption is planned, see `docs/PLAN.md`).
 - Resume parsing needs the local backend running (see `backend/README.md`); typing the profile by hand still works without it.
 - AI answers are off by default and only tested against fake models, never a real one.

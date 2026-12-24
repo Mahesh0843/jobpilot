@@ -133,7 +133,7 @@ const RULES: [Key, RegExp][] = [
   ["sponsorship", /\bsponsor/],
   ["relocate", /\brelocat/],
   ["gender", /\bgender\b/],
-  ["race", /\b(race|ethnicity)\b/],
+  ["race", /\b(race|ethnicity|hispanic|latino|latinx)\b/],
   ["veteran", /\bveteran\b/],
   ["disability", /\bdisabilit/],
   ["location", /^(current )?location( city)?$/],
@@ -161,10 +161,25 @@ const AUTOCOMPLETE: Record<string, Key> = {
   "address-line1": "address",
 };
 
+/** Keys whose rules only ever answer choices (yes/no, EEO). They may match full questions; facts may not. */
+const CHOICE_KEYS = new Set<Key>(["authorized_to_work", "sponsorship", "relocate", "gender", "race", "veteran", "disability"]);
+
+/**
+ * "Are you subject to any agreement with your current employer?" mentions an employer but does not ask for its name.
+ * A profile fact may only go into a field whose label names that fact, never into a yes/no or open question.
+ */
+function isQuestionAbout(n: string, key: Key): boolean {
+  if (/^(are|is|do|does|did|have|has|had|can|could|will|would|were|was|should|if|why|describe|tell|explain|please (describe|tell|explain))\b/.test(n)) return true;
+  if (/^how\b/.test(n) && key !== "years_experience" && key !== "notice_period") return true;
+  // "Share the GitHub repo URL for the project", "Legal name (if different)": related, but not the profile fact itself.
+  if (/\b(repo|repository|assignment|sample|if different|if other|emergency|reference|referrer|managers?|supervisors?)\b/.test(n)) return true;
+  return n.split(" ").length > 14;
+}
+
 function matchText(text: string): Key | null {
   const n = norm(text);
   if (!n || n.length > 200) return null;
-  for (const [key, re] of RULES) if (re.test(n)) return key;
+  for (const [key, re] of RULES) if (re.test(n)) return CHOICE_KEYS.has(key) || !isQuestionAbout(n, key) ? key : null;
   return null;
 }
 
@@ -183,6 +198,8 @@ export function classify(d: FieldDescriptor): Match {
     const k = matchText(l);
     if (k) return { key: k, confidence: 0.85, via: "label" };
   }
+  // A readable question that maps to nothing stays unmapped: do not fall back to its internal name.
+  if (d.labels[0] && norm(d.labels[0]).split(" ").length > 6) return { key: null, confidence: 0, via: "none" };
   for (const t of [d.name, d.htmlId, d.placeholder]) {
     const k = matchText(t);
     if (k) return { key: k, confidence: 0.75, via: "name" };
@@ -213,6 +230,16 @@ export function pickOption(options: Option[], wanted: string): Option | null {
   const re = new RegExp(`\\b${escapeRe(w)}\\b`);
   const partial = opts.filter((o) => re.test(norm(o.label)));
   return partial.length === 1 ? partial[0] : null;
+}
+
+/** A city option must match the city AND the state or country: there is more than one Hyderabad. */
+export function pickPlace(options: Option[], city: string, region: string, country: string): Option | null {
+  const has = (o: Option, w: string) => !!norm(w) && new RegExp(`\\b${escapeRe(norm(w))}\\b`).test(norm(o.label));
+  const inCity = realOptions(options).filter((o) => has(o, city));
+  for (const hits of [inCity.filter((o) => has(o, region) && has(o, country)), inCity.filter((o) => has(o, region)), inCity.filter((o) => has(o, country))]) {
+    if (hits.length === 1) return hits[0];
+  }
+  return null;
 }
 
 const DECLINE =
@@ -334,6 +361,9 @@ export function resolve(d: FieldDescriptor, m: Match, p: Profile, ctx: Context):
     return d.required ? blank("Could not map this required field") : { status: "blank", tone: "none" };
   }
 
+  const FACT_TEXT = ["first_name", "last_name", "full_name", "email", "phone", "linkedin", "github", "portfolio", "website", "current_company", "current_title"];
+  if (isChoice(d) && FACT_TEXT.includes(key)) return d.required ? blank("Choose this yourself") : { status: "blank", tone: "none" };
+
   const need = (value: string, what: string): Resolution | null => (value ? null : blank(`No ${what} in your profile`));
 
   switch (key) {
@@ -427,9 +457,11 @@ export function resolve(d: FieldDescriptor, m: Match, p: Profile, ctx: Context):
 
     case "location": {
       const v = [b.location.city, COUNTRY_NAMES[b.location.countryCode.toUpperCase()] ?? ""].filter(Boolean).join(", ");
+      if (v && isChoice(d)) return placeOption(d, p);
       return need(v, "location") ?? fillText(v);
     }
     case "city":
+      if (isChoice(d) && b.location.city && d.options.some((o) => o.label.includes(","))) return placeOption(d, p);
       return choiceOrText(d, b.location.city, "city");
     case "state":
       return choiceOrText(d, b.location.region, "state");
@@ -440,6 +472,12 @@ export function resolve(d: FieldDescriptor, m: Match, p: Profile, ctx: Context):
     case "address":
       return choiceOrText(d, b.location.address, "address");
   }
+}
+
+function placeOption(d: FieldDescriptor, p: Profile): Resolution {
+  const l = p.basics.location;
+  const o = pickPlace(d.options, l.city, l.region, COUNTRY_NAMES[l.countryCode.toUpperCase()] ?? "");
+  return o ? fillOption(o) : blank("No option clearly matches your city. Choose it yourself");
 }
 
 function choiceOrText(d: FieldDescriptor, value: string, what: string): Resolution {

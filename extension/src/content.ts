@@ -2,6 +2,7 @@
 // It NEVER clicks submit and never touches password fields.
 import { cleanQuestion, isQuestionLike, jobContext, optionValueFor, yesNoLabels } from "./ai";
 import { applyValue, collect, isFilledByOthers, labelOf, mark, type Item } from "./dom";
+import { comboOptions } from "./combo";
 import { classify, resolve } from "./mapper";
 import { isDeniedHost } from "./profile";
 import { audit, getProfile, getResume, getSettings } from "./store";
@@ -36,6 +37,10 @@ let runs = 0;
 let formDetected = false; // once a page looked like an application form, later steps count too
 let timer: number | undefined;
 let aiBusy = false;
+let running = false;
+let pendingResume: Item | null = null;
+let lastPanel: { summary: Summary; notes: string[] } | null = null;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function hasPasswordField(): boolean {
   return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="password"]')).some((i) => i.offsetParent !== null);
@@ -47,7 +52,18 @@ function hasCaptcha(): boolean {
   );
 }
 
+/** One pass at a time: opening dropdowns changes the page, which would otherwise trigger an overlapping pass. */
 async function run(manual: boolean): Promise<void> {
+  if (running) return manual ? undefined : schedule();
+  running = true;
+  try {
+    await pass(manual);
+  } finally {
+    running = false;
+  }
+}
+
+async function pass(manual: boolean): Promise<void> {
   if (isDeniedHost(location.hostname)) return;
   const profile = await getProfile();
   const items = collect(document);
@@ -70,17 +86,30 @@ async function run(manual: boolean): Promise<void> {
   const aiQueue: Item[] = [];
   const ctx = { hasResume: !!resume };
   const summary: Summary = { green: 0, amber: 0, red: [] };
+  const typed: { item: Item; value: string }[] = [];
   const fresh: Item[] = manual ? items : items.filter((i) => !handled.has(i.els[0]));
+  if (!fresh.length) return; // nothing new: keep the panel that is already showing
 
   for (const item of fresh) {
     handled.add(item.els[0]);
     if (isFilledByOthers(item)) continue;
     const m = classify(item.desc);
-    const r = resolve(item.desc, m, profile, ctx);
+    if (item.combo && (m.key !== null || (settings.useAiAnswers && isQuestionLike(item.desc)))) {
+      if (m.key === "location" || m.key === "city") item.combo.query = profile.basics.location.city;
+      item.desc.options = await comboOptions(item.els[0] as HTMLInputElement, item.combo.query);
+    }
+    let r = resolve(item.desc, m, profile, ctx);
+    if (m.key === "resume" && r.status === "fill" && !manual) {
+      // Many sites upload the file the moment it is attached, before Submit. So that needs your click.
+      pendingResume = item;
+      r = { status: "blank", tone: "red", reason: "Click 'Attach resume' here. This site may upload it to the employer right away" };
+    }
     if (r.status === "fill" && r.value !== undefined) {
-      const ok = applyValue(item, r.value, resume);
+      const ok = await applyValue(item, r.value, resume);
       if (ok) {
         mark(item, r.tone, r.reason);
+        if (!item.combo && (item.desc.kind === "text" || item.desc.kind === "textarea")) typed.push({ item, value: r.value });
+        if (m.key === "resume") pendingResume = null;
         if (r.tone === "amber") summary.amber++;
         else summary.green++;
         continue;
@@ -100,6 +129,7 @@ async function run(manual: boolean): Promise<void> {
   }
 
   runs++;
+  await recheck(typed, summary);
   const notes: string[] = [];
   if (hasPasswordField()) notes.push("Login or sign-up detected: enter your password yourself (Chrome's password manager can help). JobPilot never touches password fields.");
   if (hasCaptcha()) notes.push("CAPTCHA detected: solve it yourself. JobPilot will not interact with it.");
@@ -114,6 +144,36 @@ async function run(manual: boolean): Promise<void> {
     });
   }
   if (aiQueue.length) void runAi(aiQueue, summary, notes);
+}
+
+/** Pages can wipe early input while they finish loading. Never leave a field green that is actually empty. */
+async function recheck(typed: { item: Item; value: string }[], summary: Summary): Promise<void> {
+  if (!typed.length) return;
+  const lost = () => typed.filter(({ item }) => item.els[0].isConnected && (item.els[0] as HTMLInputElement).value.trim() === "");
+  await sleep(600);
+  for (const { item, value } of lost()) await applyValue(item, value, null);
+  await sleep(400);
+  for (const { item } of lost()) {
+    const amber = item.els[0].dataset.jpTone === "amber";
+    amber ? summary.amber-- : summary.green--;
+    delete item.els[0].dataset.jpFilled;
+    mark(item, "red", "The page cleared this field. Type it yourself");
+    summary.red.push({ label: labelOf(item), reason: "The page cleared this field. Type it yourself", item });
+  }
+}
+
+async function attachResume(): Promise<void> {
+  const item = pendingResume;
+  const resume = await getResume();
+  if (!item || !resume || !lastPanel) return;
+  if (await applyValue(item, "resume", resume)) {
+    pendingResume = null;
+    mark(item, "green", "Resume attached");
+    lastPanel.summary.red = lastPanel.summary.red.filter((r) => r.item !== item);
+    lastPanel.summary.green++;
+    void audit("resume_attached", location.origin + location.pathname, {});
+  }
+  showPanel(lastPanel.summary, lastPanel.notes);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -153,7 +213,7 @@ async function runAi(queue: Item[], summary: Summary, notes: string[]): Promise<
       const entry = summary.red.find((r) => r.item === item);
       if (res.status === "answered") {
         const value = options ? optionValueFor(item.desc, res.answer) : res.answer;
-        if (value !== null && applyValue(item, value, null)) {
+        if (value !== null && (await applyValue(item, value, null))) {
           if (entry) summary.red.splice(summary.red.indexOf(entry), 1);
           const cites = res.citations.map((c) => c.id).join(", ");
           mark(item, "amber", `AI draft from your profile (${cites}). Check it before submitting`);
@@ -184,6 +244,7 @@ async function runAi(queue: Item[], summary: Summary, notes: string[]): Promise<
 // ---------------------------------------------------------------------------------------------
 
 function showPanel(s: Summary, notes: string[]): void {
+  lastPanel = { summary: s, notes };
   let host = document.querySelector<HTMLElement>("[data-jobpilot-ui]");
   if (!host) {
     host = document.createElement("div");
@@ -208,11 +269,13 @@ function showPanel(s: Summary, notes: string[]): void {
     <div class="p">
       <div class="h"><span>JobPilot</span><span><button id="again">Re-run</button> <button id="x">✕</button></span></div>
       <div class="c"><span class="g">${s.green} filled</span><span class="a">${s.amber} check</span><span class="r">${s.red.length} needs you</span></div>
+      ${pendingResume ? '<button id="resume">Attach resume</button><br>' : ""}
       <small>Review everything, then submit yourself. JobPilot never clicks Submit.</small>
       ${notes.map((n) => `<div class="n">${esc(n)}</div>`).join("")}
       ${s.red.length ? `<ul>${s.red.map((r) => `<li><b>${esc(r.label)}</b><br><small>${esc(r.reason)}</small></li>`).join("")}</ul>` : ""}
     </div>`;
   root.getElementById("x")!.addEventListener("click", () => host!.remove());
+  root.getElementById("resume")?.addEventListener("click", () => void attachResume());
   root.getElementById("again")!.addEventListener("click", () => void run(true));
 }
 
@@ -227,6 +290,15 @@ function schedule(): void {
   }, 700);
 }
 
+/** Wait until the page has loaded and stopped changing (at most 6 s), so its scripts do not overwrite what we fill. */
+async function settled(): Promise<void> {
+  let last = Date.now();
+  const mo = new MutationObserver(() => (last = Date.now()));
+  mo.observe(document.documentElement, { childList: true, subtree: true });
+  for (const end = Date.now() + 6000; Date.now() < end && (document.readyState !== "complete" || Date.now() - last < 500); ) await sleep(100);
+  mo.disconnect();
+}
+
 async function boot(): Promise<void> {
   if (window.__jobpilot) return; // already injected (auto + manual injection)
   window.__jobpilot = true;
@@ -238,6 +310,7 @@ async function boot(): Promise<void> {
 
   const settings = await getSettings();
   if (!settings.autofillOnOpen) return;
+  await settled();
   void run(false);
   // Multi-step / SPA forms: new fields appear later. Fill only the new ones.
   new MutationObserver((muts) => {

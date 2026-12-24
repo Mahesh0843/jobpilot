@@ -279,6 +279,39 @@ describe("pickOption", () => {
   });
 });
 
+describe("found on a real GitLab application form", () => {
+  it.each([
+    "Are you subject to any employment agreements and/or post-employment restrictions with your current employer?",
+    "Do you have a GitHub account?",
+    "Have you told your current company you are looking?",
+    "Are you currently serving your notice period?",
+    "Describe your current position",
+    "Optional Assignment: Please share GitHub repo URL for the project here",
+    "Legal Name (if different than above)",
+    "Manager's email",
+  ])("never answers a question with a profile fact: %s", (label) => {
+    const r = run(field({ label, required: true }));
+    expect(r.status).toBe("blank");
+    expect(r.tone).toBe("red");
+  });
+
+  it("still fills short questions that do ask for the fact", () => {
+    expect(run(field({ label: "What is your notice period?" })).value).toBe("60 days");
+    expect(run(field({ label: "What are your salary expectations?" })).value).toBe("28 LPA");
+    expect(run(field({ label: "What is your current country of residence?" })).value).toBe("India");
+  });
+
+  it("treats Hispanic/Latino as a diversity question", () => {
+    expect(run(field({ kind: "select", label: "Are you Hispanic/Latino?", options: opts("Yes", "No", "Decline To Self Identify") })).value).toBe("decline_to_self_identify");
+  });
+
+  it("picks the right city, and only when state or country confirms it", () => {
+    const d = (...o: string[]) => field({ kind: "select", label: "Location (City)", options: opts(...o) });
+    expect(run(d("Hyderabad, Sindh, Pakistan", "Hyderabad, Telangana, India")).value).toBe("hyderabad_telangana_india");
+    expect(run(d("Hyderabad, Sindh, Pakistan")).status).toBe("blank");
+  });
+});
+
 describe("withDefaults", () => {
   it("never crashes on partial stored data", () => {
     const p = withDefaults({ basics: { name: "X" } } as Partial<Profile>);

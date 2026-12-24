@@ -1,10 +1,13 @@
 // DOM side: turn form controls into FieldDescriptors, and fill/annotate them.
 import type { FieldDescriptor, FieldKind, Option, Tone } from "./mapper";
+import { comboBox, comboSelect, comboValue, isCombo } from "./combo";
 import type { ResumeFile } from "./profile";
 
 export interface Item {
   desc: FieldDescriptor;
   els: HTMLElement[];
+  /** Set for searchable dropdowns: options are read on demand, see combo.ts. */
+  combo?: { query: string };
 }
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -115,6 +118,7 @@ function kindOf(el: Control): FieldKind {
   if (el.type === "radio") return "radio";
   if (el.type === "checkbox") return "checkbox";
   if (el.type === "file") return "file";
+  if (isCombo(el)) return "select";
   return "text";
 }
 
@@ -127,6 +131,8 @@ export function collect(root: ParentNode = document): Item[] {
     const type = (el as HTMLInputElement).type?.toLowerCase() ?? "";
     if (el instanceof HTMLInputElement && SKIP_INPUT_TYPES.has(type)) continue;
     if (el.disabled || (el as HTMLInputElement).readOnly) continue;
+    // Helper inputs that widgets hide from people (react-select's "required" shim)
+    if (el.getAttribute("aria-hidden") === "true" && type !== "file") continue;
     const kind = kindOf(el);
     if (kind === "file") {
       if (ancestorHidden(el.parentElement ?? el)) continue;
@@ -169,7 +175,7 @@ export function collect(root: ParentNode = document): Item[] {
       el instanceof HTMLSelectElement
         ? Array.from(el.options).map((o) => ({ value: o.value, label: clean(o.textContent) }))
         : [];
-    items.push({ desc: { ...base, kind, labels, options }, els: [el] });
+    items.push({ desc: { ...base, kind, labels, options }, els: [el], ...(isCombo(el) ? { combo: { query: "" } } : {}) });
   }
 
   // A checkbox group with several boxes is a multi-select question: treat as checkbox (never filled).
@@ -200,6 +206,7 @@ function setNative(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElemen
 export function isFilledByOthers(item: Item): boolean {
   const el = item.els[0];
   if (el.dataset.jpFilled === "1") return false;
+  if (item.combo) return comboValue(el as HTMLInputElement) !== "";
   switch (item.desc.kind) {
     case "select":
       return (el as HTMLSelectElement).selectedIndex > 0 && (el as HTMLSelectElement).value !== "";
@@ -221,8 +228,13 @@ function b64ToFile(r: ResumeFile): File {
 }
 
 /** Writes the value into the page. Never submits anything. */
-export function applyValue(item: Item, value: string, resume: ResumeFile | null): boolean {
+export async function applyValue(item: Item, value: string, resume: ResumeFile | null): Promise<boolean> {
   const el = item.els[0];
+  if (item.combo) {
+    const ok = await comboSelect(el as HTMLInputElement, value, item.combo.query);
+    if (ok) el.dataset.jpFilled = "1";
+    return ok;
+  }
   switch (item.desc.kind) {
     case "text":
     case "textarea": {
@@ -269,9 +281,11 @@ export function mark(item: Item, tone: Tone, reason: string | undefined): void {
   if (tone === "none") return;
   for (const el of item.els) {
     el.dataset.jpTone = tone;
-    el.style.outline = `2px solid ${COLORS[tone]}`;
-    el.style.outlineOffset = "2px";
-    if (reason) el.title = `JobPilot: ${reason}`;
+    const box = item.combo ? comboBox(el as HTMLInputElement) : el;
+    box.dataset.jpTone = tone;
+    box.style.outline = `2px solid ${COLORS[tone]}`;
+    box.style.outlineOffset = "2px";
+    if (reason) box.title = `JobPilot: ${reason}`;
   }
 }
 
