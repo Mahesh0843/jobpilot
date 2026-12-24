@@ -6,11 +6,13 @@ with a generic client name and no personal details in any request.
 from __future__ import annotations
 
 import html
+import json
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -25,7 +27,8 @@ APIS = {
     "lever": "https://api.lever.co/v0/postings/{t}?mode=json",
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{t}?includeCompensation=true",
 }
-DENIED = ("linkedin.", "naukri.", "indeed.", "glassdoor.", "instahyre.", "foundit.", "monster.", "wellfound.", "angel.co")
+# One list for the extension and the backend: sites that forbid automation.
+DENIED = tuple(json.loads((Path(__file__).resolve().parents[2] / "shared" / "denied-hosts.json").read_text()))
 TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
 
@@ -42,7 +45,7 @@ def parse_source(text: str) -> tuple[str, str]:
     else:
         u = urlparse(text if "://" in text else "https://" + text)
         host = (u.hostname or "").lower()
-        if any(host.startswith(d) or f".{d}" in host for d in DENIED):
+        if any(host == d or host.endswith("." + d) for d in DENIED):
             raise SourceError("This site does not allow automated access. Open it in your browser and apply there manually.")
         parts = [p for p in u.path.split("/") if p]
         ats = next((a for a, dom in (("greenhouse", "greenhouse.io"), ("lever", "lever.co"), ("ashby", "ashbyhq.com")) if host == dom or host.endswith("." + dom)), "")

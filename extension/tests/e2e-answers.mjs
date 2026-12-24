@@ -1,34 +1,6 @@
 // End-to-end for M3: real backend + real extension + a FAKE Ollama server that misbehaves on purpose
 // (hallucinates, claims experience the profile lacks, obeys a prompt injection hidden in the job ad).
-import http from "node:http";
-import { spawn, execFileSync } from "node:child_process";
-import fs from "node:fs";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-let playwright;
-try {
-  playwright = require("playwright");
-} catch {
-  playwright = require("/opt/node-tools/node_modules/playwright");
-}
-const { chromium } = playwright;
-const dist = path.resolve(here, "../dist");
-const backend = path.resolve(here, "../../backend");
-const py = path.join(backend, ".venv/bin/python");
-
-const freePort = () =>
-  new Promise((res) => {
-    const s = net.createServer().listen(0, "127.0.0.1", () => {
-      const p = s.address().port;
-      s.close(() => res(p));
-    });
-  });
+import { checker, panelText as panel, panelSays as settle, serve, start, tone, val } from "./helpers.mjs";
 
 // ------------------------------------------------------------------ fake Ollama
 const seen = []; // every chat request body the backend sent to the "model"
@@ -49,7 +21,7 @@ function respond(body) {
   if (q.startsWith("Do you have experience with Kubernetes")) return good("Yes", ["skills.Docker"]); // greedy: cites an unrelated fact
   return refuse("unexpected question: " + q);
 }
-const ollama = http.createServer((req, res) => {
+const ollama = await serve((req, res) => {
   let data = "";
   req.on("data", (c) => (data += c));
   req.on("end", () => {
@@ -58,32 +30,6 @@ const ollama = http.createServer((req, res) => {
     res.end(JSON.stringify({ message: { content: JSON.stringify(out) } }));
   });
 });
-
-// ------------------------------------------------------------------ setup
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jp-m3-"));
-const ollamaPort = await freePort();
-await new Promise((r) => ollama.listen(ollamaPort, "127.0.0.1", r));
-const apiPort = await freePort();
-const token = "e2e-token-" + Math.random().toString(36).slice(2);
-fs.writeFileSync(path.join(tmp, "token"), token);
-const api = spawn(py, ["-m", "app"], { cwd: backend, env: { ...process.env, JOBPILOT_HOME: tmp, JOBPILOT_PORT: String(apiPort), OLLAMA_URL: `http://127.0.0.1:${ollamaPort}` }, stdio: "ignore" });
-const fixtures = http.createServer((req, res) => {
-  const f = path.join(here, "fixtures", path.basename(req.url.split("?")[0]));
-  if (fs.existsSync(f)) {
-    res.writeHead(200, { "content-type": "text/html" });
-    res.end(fs.readFileSync(f));
-  } else res.writeHead(404).end();
-});
-const fixturePort = await freePort();
-await new Promise((r) => fixtures.listen(fixturePort, "127.0.0.1", r));
-
-let passed = 0;
-let failed = 0;
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  ok ? passed++ : failed++;
-  console.log(`${ok ? "  ok  " : " FAIL "} ${name}${ok ? "" : `\n         expected ${JSON.stringify(expected)}\n         got      ${JSON.stringify(actual)}`}`);
-}
 
 const profile = {
   basics: { name: "Ravi Kumar Reddy", email: "ravi.reddy@example.com", phone: "+91 98765 43210", summary: "", location: { city: "Hyderabad", region: "Telangana", countryCode: "IN", postalCode: "500081", address: "" }, profiles: [] },
@@ -96,27 +42,12 @@ const profile = {
   extensions: { yearsExperience: "6", noticePeriodDays: 60, currentCTC: "18 LPA", expectedCTC: "28 LPA", linkedin: "", github: "", portfolio: "", website: "", authorizedCountries: ["IN"], needsSponsorship: "no", willingToRelocate: "yes", gender: "prefer_not_to_say", race: "prefer_not_to_say", veteran: "prefer_not_to_say", disability: "prefer_not_to_say", savedAnswers: [{ question: "Why are you leaving your current role?", answer: "I want broader ownership of backend systems." }] },
 };
 
-let context;
+const { check, finish } = checker();
+const jp = await start({ profile, env: { OLLAMA_URL: ollama.url }, settings: { llmModel: "test-model" } });
+const { context } = jp;
+const setSettings = (useAiAnswers) => jp.configure({ useAiAnswers });
+const url = `${jp.base}/screening.html`;
 try {
-  for (let i = 0; i < 50; i++) {
-    try {
-      if ((await fetch(`http://127.0.0.1:${apiPort}/health`)).ok) break;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  context = await chromium.launchPersistentContext(path.join(tmp, "chrome"), { channel: "chromium", headless: true, args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] });
-  let sw = context.serviceWorkers()[0];
-  if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
-  // First install opens the Options page and may reuse a blank tab: let that happen before we open ours.
-  for (let i = 0; i < 100 && !context.pages().some((p) => p.url().includes("options.html")); i++) await new Promise((r) => setTimeout(r, 50));
-  const setSettings = (useAiAnswers) =>
-    sw.evaluate(async ([p, s]) => chrome.storage.local.set({ profile: p, settings: s }), [profile, { autofillOnOpen: true, backendUrl: `http://127.0.0.1:${apiPort}`, backendToken: token, useLlm: false, useAiAnswers, llmModel: "test-model" }]);
-  const url = `http://127.0.0.1:${fixturePort}/screening.html`;
-  const val = (page, sel) => page.$eval(sel, (e) => e.value);
-  const tone = (page, sel) => page.$eval(sel, (e) => e.dataset.jpTone ?? null);
-  const panel = (page) => page.evaluate(() => document.querySelector("[data-jobpilot-ui]")?.shadowRoot.textContent.replace(/\s+/g, " ") ?? "");
-  const settle = (page, re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector("[data-jobpilot-ui]")?.shadowRoot.textContent ?? ""), re.source, { timeout: 60000 });
-
   // ---------------------------------------------------------------- AI ON
   console.log("\nAI answers ON (fake model that hallucinates and obeys prompt injection)");
   await setSettings(true);
@@ -170,7 +101,6 @@ try {
   console.log("\nLocal AI unavailable");
   await setSettings(true);
   ollama.close();
-  ollama.closeAllConnections?.();
   page = await context.newPage();
   await page.goto(url);
   await settle(page, /AI answers unavailable/);
@@ -180,17 +110,13 @@ try {
 
   // ---------------------------------------------------------------- hygiene
   console.log("\nHygiene");
-  const audit = fs.readFileSync(path.join(tmp, "audit.jsonl"), "utf8");
-  check("backend audit records answer events", audit.includes('"action": "answer"'), true);
-  check("backend audit has no questions, answers or profile values", ["Spring Boot", "Describe a project", "Kubernetes", "Acme", "ravi.reddy"].some((s) => audit.includes(s)), false);
-  const extAudit = await sw.evaluate(async () => (await chrome.storage.local.get("auditLog")).auditLog.filter((e) => e.action === "ai_answers"));
-  check("extension audit logged counts for the first run", [extAudit[0].detail.drafted, extAudit[0].detail.abstained, extAudit[0].detail.asked], [2, 4, 6]);
+  const trail = await jp.api("GET", "/audit?limit=200");
+  check("audit trail records answer events", trail.some((e) => e.action === "answer"), true);
+  check("audit trail has no questions, answers or profile values", ["Spring Boot", "Describe a project", "Kubernetes", "Acme", "ravi.reddy"].some((t) => JSON.stringify(trail).includes(t)), false);
+  const first = trail.filter((e) => e.action === "ai_answers").at(-1);
+  check("audit trail has the counts for the first run", [first.detail.drafted, first.detail.abstained, first.detail.asked], [2, 4, 6]);
 } finally {
-  await context?.close();
-  api.kill();
+  await jp.close();
   ollama.close();
-  fixtures.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
 }
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+finish();

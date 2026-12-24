@@ -187,6 +187,56 @@ class TestVerifyYesNo:
         assert not self.v("Do you have experience with Docker?", "Yes", ["nope"]).ok
 
 
+# --------------------------------------------------- true pieces must not add up to a false claim
+class TestSingleSource:
+    @pytest.mark.parametrize("claim,cites", [
+        ("I have 6 years of Docker experience.", ["extensions.yearsExperience", "skills.Docker"]),
+        ("I have 6 years of experience with Java and Docker.", ["extensions.yearsExperience", "skills.Docker", "skills.Java"]),
+        ("I have 6 years of experience as a Backend Engineer.", ["extensions.yearsExperience", "work.0"]),
+        ("I cut p95 latency from 300ms to 800ms.", ["work.0.h1"]),
+        ("At Globex I cut p95 latency from 800ms to 300ms.", ["work.1", "work.0.h1"]),
+        ("At Globex Solutions I built Spring Boot APIs.", ["work.1", "work.0.h0"]),
+        ("I worked at Globex Solutions. I built Spring Boot APIs.", ["work.1", "work.0.h0"]),
+        ("I built Spring Boot APIs at Acme Tech Pvt Ltd and Globex Solutions.", ["work.0", "work.0.h0", "work.1"]),
+        ("I wrote Docker scripts for data cleanup.", ["work.1.h0", "skills.Docker"]),
+        ("I built Python scripts serving 2M requests/day.", ["work.1.h0", "work.0.h0"]),
+        ("I am an expert in Docker.", ["skills.Docker"]),
+        ("I designed the company's entire platform using Docker.", ["skills.Docker"]),
+        ("I built a payments platform in Java.", ["skills.Java"]),
+        ("I have never missed a deadline with Docker.", ["skills.Docker"]),
+        ("I have led projects using Docker.", ["skills.Docker"]),
+    ])
+    def test_rejected(self, claim, cites):
+        assert not verify_free_text(claim, cites, FACTS).ok
+
+    @pytest.mark.parametrize("claim,cites", [
+        ("I have about 6 years of total professional experience.", ["extensions.yearsExperience"]),
+        ("At Acme Tech I built Spring Boot APIs serving 2M requests/day, and I reduced p95 latency from 800ms to 300ms.", ["work.0", "work.0.h0", "work.0.h1"]),
+        ("I currently work at Acme Tech Pvt Ltd as a Backend Engineer. I also have experience with Docker, AWS and Git.", ["work.0", "skills.Docker", "skills.AWS", "skills.Git"]),
+        ("As a Software Engineer Intern at Globex Solutions, I wrote Python scripts for data cleanup.", ["work.1", "work.1.h0"]),
+        ("I studied Computer Science at JNTU Hyderabad.", ["education.0"]),
+        ("I built Spring Boot APIs. I would like to use that experience in this role.", ["work.0.h0"]),
+    ])
+    def test_honest_answers_still_pass(self, claim, cites):
+        r = verify_free_text(claim, cites, FACTS)
+        assert r.ok, r.issues
+
+    @pytest.mark.parametrize("q", ["Do you have 10+ years of Docker experience?", "Do you have five years of experience with Docker?", "Have you led projects using Docker?",
+                                   "Are you certified in Docker?", "Do you have no experience with Docker?", "Do you have production experience with Docker?"])
+    def test_yes_needs_the_whole_question_proven(self, q):
+        assert not verify_yes_no("Yes", ["skills.Docker", "extensions.yearsExperience"], FACTS, ["Yes", "No"], question=q).ok
+
+    def test_plain_skill_questions_still_work(self):
+        for q in ("Do you have experience with Docker and AWS?", "Have you worked with Docker?", "Do you have hands-on experience using Python?"):
+            r = verify_yes_no("Yes", ["skills.Docker", "skills.AWS", "skills.Python"], FACTS, ["Yes", "No"], question=q)
+            assert r.ok, r.issues
+
+
+def test_system_prompt_has_real_line_breaks():
+    from app.answer import SYSTEM
+    assert "\\n" not in SYSTEM and SYSTEM.count("\n") >= 7
+
+
 # ------------------------------------------------------------------------------------- the graph
 class TestGraph:
     Q = "Describe a project you are proud of"
@@ -300,6 +350,18 @@ def test_api_requires_token_and_validates_input(client):
     assert c.post("/answer", json=body(field={"kind": "checkbox"}), headers=h).status_code == 422
     assert c.post("/answer", json=body(question="hi"), headers=h).status_code == 422
     assert c.post("/answer", json={"question": "Why this role?"}, headers=h).status_code == 422
+    # forms with huge or default length limits are fine
+    assert c.post("/answer", json=body(field={"kind": "textarea", "max_length": 2147483647}), headers=h).status_code == 200
+
+
+def test_api_uses_the_stored_profile_when_none_is_sent(client):
+    c, _ = client
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    b = body()
+    del b["profile"]
+    assert c.post("/answer", json=b, headers=h).status_code == 409
+    c.put("/profile", json={"profile": PROFILE}, headers=h)
+    assert c.post("/answer", json=b, headers=h).json()["status"] == "answered"
 
 
 def test_api_happy_path_and_audit_hygiene(client):
@@ -308,7 +370,7 @@ def test_api_happy_path_and_audit_hygiene(client):
     assert r.status_code == 200
     j = r.json()
     assert j["status"] == "answered" and j["citations"][0]["id"] == "work.0.h0"
-    log = (home / "audit.jsonl").read_text()
+    log = json.dumps(c.get("/audit", headers={"Authorization": f"Bearer {TOKEN}"}).json())
     assert '"action": "answer"' in log and '"status": "answered"' in log
     for secret in ["Spring Boot", "Describe a project", "Acme", "ravi.reddy"]:
         assert secret not in log

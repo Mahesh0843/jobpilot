@@ -5,6 +5,7 @@ An answer passes only if everything checkable in it is backed by the facts it ci
  - every number appears in the cited facts
  - every capitalised name / tool appears in the cited facts, the job ad's company/title, or the question
  - every known technology term appears in the cited facts
+ - every statement is covered by ONE fact (see support.py), so true pieces cannot be combined into a false claim
  - length limits hold
 Yes/No questions: only an affirmative answer backed by facts is ever allowed. "No" is never auto-answered,
 because missing evidence in a profile is not proof that you lack the experience.
@@ -15,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 
 from .facts import Fact
+from .support import question_gaps, unsupported
 
 # Technology / skill vocabulary. If the answer mentions one of these, a cited fact must mention it too.
 TECH = {
@@ -106,7 +108,9 @@ CLAIM_WORDS = {
     "certified", "certification", "certifications", "certificate", "licensed", "license", "phd", "doctorate", "doctoral",
     "mba", "award", "awarded", "patent", "patents", "published", "publication", "publications", "promoted", "promotion",
     "founded", "cofounded", "co-founded", "led", "managed", "mentored", "supervised", "headed", "directed", "architected",
-    "owned", "ceo", "cto", "vp", "director", "head", "manager",
+    "owned", "ceo", "cto", "vp", "director", "head", "manager", "lead", "leading", "managing", "mentoring", "leadership",
+    "designed", "expert", "expertise", "extensive", "deep", "advanced", "proficient", "proficiency", "mastery", "seasoned",
+    "fluent", "strong", "exceptional", "successfully", "significantly",
 }
 
 
@@ -173,6 +177,7 @@ def verify_free_text(
             if any(t != term and term in t and _has_term(clow, t) for t in TECH):
                 continue
             issues.append(f"'{term}' is not in the cited facts")
+    issues += unsupported(answer, citations, facts)
     # de-duplicate while keeping order
     seen: set[str] = set()
     uniq = [i for i in issues if not (i in seen or seen.add(i))]
@@ -218,4 +223,5 @@ def verify_yes_no(
     for e in sorted(capitalised_entities(question)):
         if e not in cvocab and e not in TECH and e.replace(".", "") not in cvocab:
             issues.append(f"'{e}' is not in the cited facts")
+    issues += question_gaps(question, citations, facts)
     return Check(not issues, issues)

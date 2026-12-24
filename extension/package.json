@@ -8,7 +8,7 @@
     "build:dev": "DEV=1 node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "DEV=1 node build.mjs && node tests/e2e.mjs && node tests/e2e-options.mjs && node tests/e2e-answers.mjs && node tests/e2e-jobs.mjs"
+    "e2e": "DEV=1 node build.mjs && node tests/e2e.mjs && node tests/e2e-options.mjs && node tests/e2e-answers.mjs && node tests/e2e-jobs.mjs && node tests/e2e-records.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.300",

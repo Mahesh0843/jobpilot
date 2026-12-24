@@ -1,5 +1,7 @@
-// Jobs page: boards, filters, ranked matches. Listings come from the local backend; profile and filters stay in this browser.
-import { getProfile, getSettings } from "./store";
+// Jobs page: boards, filters, ranked matches. Listings come from the local backend; scoring uses your stored profile there. Filters are kept in this browser.
+import { api } from "./api";
+import { getPrivate } from "./store";
+import { el } from "./ui";
 
 interface Job {
   id: number; company: string; title: string; location: string; apply_url: string; posted_at: string; first_seen: number;
@@ -10,33 +12,6 @@ interface Match { jobs: Job[]; matching: number; total: number; hidden: Record<s
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const status = (t: string) => ($<HTMLElement>("status").textContent = t);
-
-/** Build elements with textContent only: job ads are untrusted text and must never become HTML. */
-function el(tag: string, cls = "", text = "", ...kids: Node[]): HTMLElement {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  e.append(...kids);
-  return e;
-}
-
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const s = await getSettings();
-  if (!s.backendToken) throw new Error("Paste the backend token in Options first.");
-  let r: Response;
-  try {
-    r = await fetch(s.backendUrl.replace(/\/$/, "") + path, {
-      method,
-      headers: { Authorization: `Bearer ${s.backendToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error("Cannot reach the backend. Is it running? (see README)");
-  }
-  const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(typeof data?.detail === "string" ? data.detail : `Backend error ${r.status}`);
-  return data as T;
-}
 
 const lists = () => Array.from(document.querySelectorAll<HTMLInputElement>("[data-f]"));
 
@@ -57,7 +32,7 @@ async function showSources(): Promise<Source[]> {
   const src = await api<Source[]>("GET", "/sources");
   $<HTMLElement>("sources").replaceChildren(
     ...src.map((s) => {
-      const rm = el("button", "", "Remove") as HTMLButtonElement;
+      const rm = el("button", "", "Remove");
       rm.onclick = () => guard(rm, async () => {
         await api("DELETE", `/sources/${s.id}`);
         await showSources();
@@ -69,7 +44,7 @@ async function showSources(): Promise<Source[]> {
 }
 
 function jobCard(j: Job, lastVisit: number): HTMLElement {
-  const open = el("button", "", "Open application") as HTMLButtonElement;
+  const open = el("button", "", "Open application");
   open.onclick = () => /^https:\/\//.test(j.apply_url) && void chrome.tabs.create({ url: j.apply_url });
   const info = el("div", "", "", el("div", "t", j.title), el("div", "", [j.company, j.location, j.posted_at.slice(0, 10)].filter(Boolean).join(" · ")));
   if (lastVisit && j.first_seen > lastVisit) info.firstElementChild!.append(" ", el("span", "tag new", "new"));
@@ -80,8 +55,6 @@ function jobCard(j: Job, lastVisit: number): HTMLElement {
 }
 
 async function find(): Promise<void> {
-  const profile = await getProfile();
-  if (!profile) throw new Error("Save your profile in Options first.");
   const filters = readFilters();
   const { jobsSeenAt = 0 } = await chrome.storage.local.get("jobsSeenAt");
   await chrome.storage.local.set({ jobFilters: filters });
@@ -89,9 +62,7 @@ async function find(): Promise<void> {
   status("Fetching new listings…");
   await api("POST", "/jobs/refresh");
   await showSources();
-  // Only what scoring needs leaves this page, and only to the local backend.
-  const slim = { skills: profile.skills, work: profile.work, extensions: { yearsExperience: profile.extensions.yearsExperience } };
-  const m = await api<Match>("POST", "/jobs/match", { profile: slim, filters });
+  const m = await api<Match>("POST", "/jobs/match", { filters });
   const hidden = Object.entries(m.hidden).map(([k, n]) => `${n} ${k.toLowerCase()}`).join("; ");
   $<HTMLElement>("summary").textContent = `${m.matching} of ${m.total} jobs match${m.matching > m.jobs.length ? ` (best ${m.jobs.length} shown)` : ""}.${hidden ? ` Hidden: ${hidden}.` : ""}`;
   $<HTMLElement>("jobs").replaceChildren(...m.jobs.map((j) => jobCard(j, jobsSeenAt)));
@@ -112,7 +83,7 @@ async function guard(btn: HTMLButtonElement, fn: () => Promise<void>): Promise<v
 
 async function init(): Promise<void> {
   const { jobFilters } = await chrome.storage.local.get("jobFilters");
-  const profile = await getProfile();
+  const profile = await getPrivate().then((p) => p.profile, () => null);
   showFilters(jobFilters ?? { roles: [profile?.work[0]?.position].filter(Boolean), remote: true });
   const add = $<HTMLButtonElement>("add"), go = $<HTMLButtonElement>("go");
   add.onclick = () => guard(add, async () => {

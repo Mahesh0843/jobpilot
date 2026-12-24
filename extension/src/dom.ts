@@ -292,3 +292,20 @@ export function mark(item: Item, tone: Tone, reason: string | undefined): void {
 export function labelOf(item: Item): string {
   return item.desc.labels[0] || item.desc.name || item.desc.htmlId || "(unlabelled field)";
 }
+
+/** What this field holds right now, as a person would read it. "" when empty. */
+export function currentValue(item: Item): string {
+  const el = item.els[0];
+  switch (item.desc.kind) {
+    case "select":
+      if (item.combo) return comboValue(el as HTMLInputElement);
+      return (el as HTMLSelectElement).value ? clean((el as HTMLSelectElement).selectedOptions[0]?.textContent) : "";
+    case "radio":
+    case "checkbox":
+      return item.els.flatMap((e, i) => ((e as HTMLInputElement).checked ? [item.desc.options[i]?.label || "Yes"] : [])).join("; ");
+    case "file":
+      return Array.from((el as HTMLInputElement).files ?? []).map((f) => f.name).join("; ");
+    default:
+      return (el as HTMLInputElement).value.trim();
+  }
+}

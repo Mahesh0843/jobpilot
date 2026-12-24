@@ -1,6 +1,7 @@
 import { emptyProfile, withDefaults, type Profile, type ResumeFile, type Settings } from "./profile";
 import { applyParsed, eduToText, skillsToText, textToEdu, textToSkills, textToWork, warningTarget, workToText } from "./profile-text";
-import { deleteAll, getAudit, getProfile, getResume, getSettings, saveProfile, saveResume, saveSettings } from "./store";
+import { api } from "./api";
+import { deleteAll, getAudit, getPrivate, getResume, getSettings, hasOldCopy, saveProfile, saveResume, saveSettings } from "./store";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -62,13 +63,12 @@ function flash(msg: string): void {
   setTimeout(() => (s.textContent = ""), 2500);
 }
 
-async function renderResume(): Promise<void> {
-  const r = await getResume();
-  $("resumeInfo").innerHTML = r ? `<small>Stored: <b>${r.name.replace(/[<>&]/g, "")}</b></small>` : "<small>No resume stored yet.</small>";
+function renderResume(name: string): void {
+  $("resumeInfo").replaceChildren(Object.assign(document.createElement("small"), { textContent: name ? `Stored: ${name}` : "No resume stored yet." }));
 }
 
 async function renderAudit(): Promise<void> {
-  const log = (await getAudit()).slice(-25).reverse();
+  const log = await getAudit(25).catch(() => []);
   $("audit").textContent = log.length
     ? log.map((e) => `${e.ts}  ${e.action}  ${e.url}  ${JSON.stringify(e.detail)}`).join("\n")
     : "(empty)";
@@ -125,45 +125,17 @@ function showWarnings(warnings: Warning[], extra: string[]): void {
   $("warnings").innerHTML = items.length ? `<b>Please check:</b><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
 }
 
-async function parseResume(current: Profile): Promise<Profile | null> {
+async function parseResume(current: Profile): Promise<Profile> {
   const status = $("parseStatus");
-  const resume = await getResume();
-  if (!resume) {
-    status.textContent = "Upload your resume first (Resume file section below).";
-    return null;
-  }
-  const s = readSettings();
-  if (!s.backendToken) {
-    status.textContent = "Paste the backend token first.";
-    return null;
-  }
-  await saveSettings({ ...(await getSettings()), ...s });
   status.textContent = "Parsing…";
+  const resume = await getResume().catch((e) => {
+    throw e.status === 404 ? new Error("Upload your resume first (Resume file section below).") : e;
+  });
   const form = new FormData();
   form.append("file", new Blob([fromBase64(resume.b64) as BlobPart], { type: resume.type }), resume.name);
-  form.append("use_llm", String(s.useLlm));
-  let res: Response;
-  try {
-    res = await fetch(s.backendUrl.replace(/\/$/, "") + "/parse", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${s.backendToken}` },
-      body: form,
-    });
-  } catch {
-    status.textContent = "Cannot reach the backend. Is it running? (see README)";
-    return null;
-  }
-  if (!res.ok) {
-    let detail = `Error ${res.status}`;
-    try {
-      detail = (await res.json()).detail ?? detail;
-    } catch {
-      /* not JSON */
-    }
-    status.textContent = detail;
-    return null;
-  }
-  const data = (await res.json()) as ParseResponse;
+  form.append("use_llm", String(readSettings().useLlm));
+  form.append("llm_model", readSettings().llmModel);
+  const data = await api<ParseResponse>("POST", "/parse", form);
   const merged = applyParsed(current, data.profile);
   render(merged);
   const extra: string[] = [];
@@ -176,7 +148,8 @@ async function parseResume(current: Profile): Promise<Profile | null> {
 
 // --------------------------------------------------------------------------------------------
 async function init(): Promise<void> {
-  let profile = (await getProfile()) ?? emptyProfile();
+  let profile = emptyProfile();
+  let connected = false;
   render(profile);
   const settings = await getSettings();
   $<HTMLInputElement>("auto").checked = settings.autofillOnOpen;
@@ -185,30 +158,69 @@ async function init(): Promise<void> {
   $<HTMLInputElement>("useLlm").checked = settings.useLlm;
   $<HTMLInputElement>("useAiAnswers").checked = settings.useAiAnswers;
   $<HTMLInputElement>("llmModel").value = settings.llmModel;
-  await renderResume();
-  await renderAudit();
 
-  $("save").addEventListener("click", async () => {
-    profile = collect(profile);
-    await saveProfile(profile);
+  async function connect(): Promise<void> {
+    connected = false;
+    $("connection").textContent = "Connecting…";
+    try {
+      const p = await getPrivate(true);
+      connected = true;
+      if (p.profile) render((profile = p.profile));
+      renderResume(p.resumeName);
+      const notes = ["Connected."];
+      if (p.keyStorage === "file") notes.push("No keychain was found on this computer, so the encryption key is in a file only your account can read. Encryption is weaker that way.");
+      if (await hasOldCopy()) notes.push("An older unencrypted copy of your data is still in this browser. 'Delete all my data' removes it.");
+      $("connection").textContent = notes.join(" ");
+      await renderAudit();
+    } catch (e) {
+      $("connection").textContent = (e as Error).message;
+    }
+  }
+
+  /** Run a button's action. Saving is blocked until the stored profile was read, so an empty form can never overwrite it. */
+  const on = (id: string, out: string, fn: () => Promise<void>) =>
+    $(id).addEventListener("click", async () => {
+      if (!connected) return void ($(out).textContent = "Connect to the backend first (top of this page).");
+      try {
+        await fn();
+      } catch (e) {
+        $(out).textContent = (e as Error).message;
+      }
+    });
+
+  $("connect").addEventListener("click", async () => {
     await saveSettings(readSettings());
-    clearChecks();
-    flash("Saved");
+    await connect();
   });
 
-  $("parse").addEventListener("click", async () => {
-    const merged = await parseResume(collect(profile));
-    if (merged) profile = merged; // still a draft: not saved until you click Save
+  on("save", "status", async () => {
+    await saveSettings(readSettings());
+    const next = collect(profile);
+    await saveProfile(next);
+    profile = next;
+    clearChecks();
+    flash("Saved");
+    await renderAudit();
+  });
+
+  on("parse", "parseStatus", async () => {
+    profile = await parseResume(collect(profile)); // still a draft: not saved until you click Save
   });
 
   $("resume").addEventListener("change", async (e) => {
-    const f = (e.target as HTMLInputElement).files?.[0];
+    const input = e.target as HTMLInputElement;
+    const f = input.files?.[0];
     if (!f) return;
-    if (f.size > 10 * 1024 * 1024) return flash("Resume must be under 10 MB");
-    const r: ResumeFile = { name: f.name, type: f.type || "application/pdf", b64: toBase64(await f.arrayBuffer()) };
-    await saveResume(r);
-    await renderResume();
-    flash("Resume stored");
+    try {
+      if (!connected) throw new Error("Connect to the backend first (top of this page).");
+      if (f.size > 10 * 1024 * 1024) throw new Error("Resume must be under 10 MB");
+      const r: ResumeFile = { name: f.name, type: f.type || "application/pdf", b64: toBase64(await f.arrayBuffer()) };
+      await saveResume(r);
+      renderResume(f.name);
+    } catch (err) {
+      input.value = "";
+      $("resumeInfo").textContent = (err as Error).message;
+    }
   });
 
   $("export").addEventListener("click", () => {
@@ -233,18 +245,21 @@ async function init(): Promise<void> {
   });
 
   $("wipe").addEventListener("click", async () => {
-    if (prompt("This deletes your profile, resume, settings and audit log from this browser.\nType DELETE to confirm.") !== "DELETE") return;
-    const old = await getSettings();
-    await deleteAll();
-    // Job boards and listings are public data, but the choice of companies is yours: clear that too.
-    const cleared = !old.backendToken || (await fetch(old.backendUrl.replace(/\/$/, "") + "/jobs", { method: "DELETE", headers: { Authorization: `Bearer ${old.backendToken}` } }).then((r) => r.ok, () => false));
+    if (prompt("This deletes your profile, resume, application history, job boards, audit log and settings.\nIt cannot be undone. Type DELETE to confirm.") !== "DELETE") return;
+    const problem = await deleteAll();
     profile = emptyProfile();
+    connected = false;
     render(profile);
     clearChecks();
-    await renderResume();
-    await renderAudit();
-    flash(cleared ? "All data deleted" : "Browser data deleted. Backend was not reachable: delete ~/.jobpilot yourself");
+    renderResume("");
+    $("audit").textContent = "(empty)";
+    $<HTMLInputElement>("backendToken").value = "";
+    $("connection").textContent = "";
+    $("status").textContent = problem ? `Deleted from this browser, but not from the backend: ${problem} You can also delete the folder ~/.jobpilot yourself.` : "All data deleted";
   });
+
+  if (settings.backendToken) await connect();
+  else $("connection").textContent = "Not connected yet.";
 }
 
 void init();

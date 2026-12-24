@@ -1,36 +1,6 @@
 // End-to-end: loads the built extension into real Chromium and fills the fixture forms.
 // Run: npm run e2e   (builds with DEV=1 so the extension also runs on http://127.0.0.1)
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-let playwright;
-try {
-  playwright = require("playwright");
-} catch {
-  playwright = require("/opt/node-tools/node_modules/playwright");
-}
-const { chromium } = playwright;
-
-const dist = path.resolve(here, "../dist");
-const fixtures = path.resolve(here, "fixtures");
-
-const server = http.createServer((req, res) => {
-  const f = path.join(fixtures, path.basename(req.url.split("?")[0]));
-  if (fs.existsSync(f)) {
-    res.writeHead(200, { "content-type": "text/html" });
-    res.end(fs.readFileSync(f));
-  } else {
-    res.writeHead(404).end();
-  }
-});
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const base = `http://127.0.0.1:${server.address().port}`;
+import { checker, start, tone, val } from "./helpers.mjs";
 
 const profile = {
   basics: {
@@ -65,37 +35,16 @@ const profile = {
 };
 const resume = { name: "Ravi_Kumar.pdf", type: "application/pdf", b64: Buffer.from("%PDF-1.4 fake resume for tests").toString("base64") };
 
-let failed = 0;
-let passed = 0;
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  if (ok) passed++;
-  else failed++;
-  console.log(`${ok ? "  ok  " : " FAIL "} ${name}${ok ? "" : `\n         expected ${JSON.stringify(expected)}\n         got      ${JSON.stringify(actual)}`}`);
-}
-
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), "jp-e2e-"));
-const context = await chromium.launchPersistentContext(userData, {
-  channel: "chromium",
-  headless: true,
-  args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
-});
-
+const { check, finish } = checker();
+const jp = await start({ profile, resume });
+const { context, base } = jp;
 try {
-  let sw = context.serviceWorkers()[0];
-  if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
-  // First install opens the Options page and may reuse a blank tab: let that happen before we open ours.
-  for (let i = 0; i < 100 && !context.pages().some((p) => p.url().includes("options.html")); i++) await new Promise((r) => setTimeout(r, 50));
-  await sw.evaluate(async ([p, r]) => chrome.storage.local.set({ profile: p, resume: r }), [profile, resume]);
-
   async function open(file) {
     const page = await context.newPage();
     await page.goto(`${base}/${file}`);
     await page.waitForSelector("[data-jobpilot-ui]", { state: "attached", timeout: 10000 });
     return page;
   }
-  const val = (page, sel) => page.$eval(sel, (e) => e.value);
-  const tone = (page, sel) => page.$eval(sel, (e) => e.dataset.jpTone ?? null);
   const panel = (page) => page.evaluate(() => document.querySelector("[data-jobpilot-ui]").shadowRoot.textContent.replace(/\s+/g, " "));
 
   // ------------------------------------------------------------------ Greenhouse-style
@@ -107,7 +56,7 @@ try {
     check("email", await val(page, "#email"), "ravi@example.com");
     check("phone", await val(page, "#phone"), "+91 9800000010");
     check("resume NOT attached just by opening the page", await page.$eval("#resume", (e) => e.files.length), 0);
-    await page.evaluate(() => document.querySelector("[data-jobpilot-ui]").shadowRoot.getElementById("resume").click());
+    await page.click("[data-jobpilot-ui] #resume");
     await page.waitForFunction(() => document.querySelector("#resume").files.length === 1);
     check("resume attached after your click", await page.$eval("#resume", (e) => e.files[0]?.name ?? null), "Ravi_Kumar.pdf");
     check("cover letter NOT attached", await page.$eval("#cover_letter", (e) => e.files.length), 0);
@@ -190,7 +139,7 @@ try {
     check("employer-agreement question left blank + red", [await sel("agree"), await val(page, "#agree"), await tone(page, "#agree")], [null, "", "red"]);
     check("gender = decline", await sel("gender"), "Decline To Self Identify");
     check("selection the page did not accept is red, never green", await tone(page, "#broken"), "red");
-    await page.evaluate(() => document.querySelector("[data-jobpilot-ui]").shadowRoot.getElementById("again").click());
+    await page.click("[data-jobpilot-ui] #again");
     await page.waitForTimeout(4500);
     check("Re-run keeps selected dropdowns green", [await tone(page, "#country"), await tone(page, "#gender")], ["green", "green"]);
     check("no text left behind in dropdown inputs", await page.$$eval("input[role=combobox]", (e) => e.map((x) => x.value).join("")), "");
@@ -207,10 +156,6 @@ try {
     await page.close();
   }
 } finally {
-  await context.close();
-  server.close();
-  fs.rmSync(userData, { recursive: true, force: true });
+  await jp.close();
 }
-
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+finish();

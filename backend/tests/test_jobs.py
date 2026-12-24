@@ -190,8 +190,8 @@ def test_api(tmp_path, monkeypatch):
     r = c.post("/jobs/match", json={"profile": {**PROFILE, "basics": {"email": "me@secret.com"}}, "filters": {"locations": ["India"]}}, headers=h).json()
     assert r["jobs"][0]["title"] == "Backend Engineer"
     # nothing personal is written to disk by matching
-    disk = b"".join(p.read_bytes() for p in tmp_path.iterdir())
+    disk = b"".join(p.read_bytes() for p in tmp_path.iterdir() if p.is_file())
     assert b"me@secret.com" not in disk and b"Kafka pipelines" not in disk
     assert c.delete(f"/sources/{sid}", headers=h).status_code == 200 and c.delete(f"/sources/{sid}", headers=h).status_code == 404
     assert c.post("/jobs/match", json={"profile": {}}, headers=h).json()["total"] == 0
-    assert json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[-1])["action"] == "jobs_refresh"
+    assert c.get("/audit", headers=h).json()[0]["action"] == "jobs_refresh"

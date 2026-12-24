@@ -22,8 +22,14 @@
 </head>
 <body>
 <h1>JobPilot: your profile</h1>
-<p><a href="jobs.html">Find matching jobs →</a></p>
-<div class="note">Everything is stored only in this browser (<code>chrome.storage.local</code>). Prototype: not yet encrypted. Don't use on a shared computer.</div>
+<p><a href="jobs.html">Find matching jobs</a> · <a href="applications.html">Your applications</a></p>
+<h2>1. Connect to the JobPilot backend</h2>
+<div class="note" style="background:#e0f2fe">Your profile, resume and application history are stored encrypted by the small JobPilot program on your computer. Start it (see README) and paste the token it prints. Nothing is sent to the internet.</div>
+<div class="row">
+  <div><label>Backend address</label><input id="backendUrl" placeholder="http://127.0.0.1:8765"></div>
+  <div><label>Backend token <small>(from <code>~/.jobpilot/token</code>)</small></label><input id="backendToken" type="password" autocomplete="off"></div>
+</div>
+<button class="primary" id="connect">Connect</button><span id="connection" role="status" style="margin-left:8px"></span>
 
 <h2>Basics</h2>
 <div class="row">
@@ -47,12 +53,7 @@
 
 <h2>Import from your resume</h2>
 <div class="note" style="background:#e0f2fe">
-  Needs the local JobPilot backend running on your computer (see README). Your resume is sent only to <code>127.0.0.1</code>, never to the internet.
   Parsing gives you a <b>draft</b>: nothing is saved until you review it and click Save.
-</div>
-<div class="row">
-  <div><label>Backend address</label><input id="backendUrl" placeholder="http://127.0.0.1:8765"></div>
-  <div><label>Backend token <small>(from <code>~/.jobpilot/token</code>)</small></label><input id="backendToken" type="password" autocomplete="off"></div>
 </div>
 <label style="font-weight:400"><input type="checkbox" id="useLlm" style="width:auto"> Also use a local AI model (Ollama) to fill gaps. Slower; needs Ollama installed. Anything it adds must appear in your resume.</label>
 <button class="primary" id="parse">Parse my resume into the form</button><span id="parseStatus" style="margin-left:8px"></span>
@@ -97,11 +98,11 @@
 <textarea id="saved" rows="6" placeholder="Why are you leaving your current role? || I want broader ownership of backend systems."></textarea>
 
 <h2>Resume file</h2>
-<input type="file" id="resume" accept=".pdf,.doc,.docx">
+<input type="file" id="resume" accept=".pdf,.docx">
 <div id="resumeInfo"><small></small></div>
 
 <h2>AI-drafted screening answers <small>(optional, needs the backend + Ollama)</small></h2>
-<label style="font-weight:400"><input type="checkbox" id="useAiAnswers" style="width:auto"> Draft answers to free-text screening questions using only my profile. Every draft is checked by code; anything not backed by my profile is discarded and left blank.</label>
+<label style="font-weight:400"><input type="checkbox" id="useAiAnswers" style="width:auto"> Draft answers to free-text screening questions using only my profile. Each statement must match a single fact in your profile, or the draft is discarded. The check is strict but not perfect: read every draft before you submit.</label>
 <div class="row"><div><label>Local model name</label><input id="llmModel" placeholder="qwen2.5:7b"></div></div>
 <small>Never used for salary, notice period, work authorization, diversity questions, or consent checkboxes.</small>
 

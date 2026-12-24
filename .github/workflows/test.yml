@@ -1,0 +1,28 @@
+name: tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: extension/package-lock.json }
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest -q
+        working-directory: backend
+      - run: npm ci
+        working-directory: extension
+      - run: npm run typecheck && npm test
+        working-directory: extension
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+        working-directory: extension
+      - run: npm run e2e
+        working-directory: extension
+        env: { PYTHON: python }

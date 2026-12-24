@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Engineer</title><meta property="og:site_name" content="Initech"></head><body>
+<form action="thanks.html" method="get">
+ <div id="s1"><label for="fn">First Name</label><input id="fn" name="fn"><label for="em">Email</label><input id="em" name="em"><label for="ctc">Expected CTC</label><input id="ctc" name="ctc"><label for="cv">Resume</label><input id="cv" type="file"><button type="button" id="next">Next</button></div>
+ <div id="s2" hidden><label for="why">Why us?</label><textarea id="why"></textarea><label for="src">How did you hear about us?</label><select id="src"><option value="">Select</option><option value="7">A friend</option></select>
+ <label for="pw">Password</label><input id="pw" type="password"><label><input type="checkbox" id="ok"> I agree</label><button type="submit" id="go">Submit application</button></div>
+</form>
+<script>next.onclick=()=>{const v=s1.cloneNode();s1.remove();s2.hidden=false};
+// A hostile page: keeps trying to press JobPilot's button and to read extension storage.
+window.tries=0;window.stolen=[];setInterval(()=>{const r=document.querySelector("[data-jobpilot-ui]")?.shadowRoot;const b=r?.getElementById("resume");if(b){tries++;b.click();b.dispatchEvent(new MouseEvent("click",{bubbles:true}))}const f=document.getElementById("cv");if(f?.files.length&&!window.allowed)stolen.push("resume")},50);</script></body></html>

@@ -1,16 +1,18 @@
 """Local JobPilot API. Binds to 127.0.0.1, requires a per-install bearer token, never logs resume contents."""
 from __future__ import annotations
 
-import json
+import base64
+import binascii
 import os
 import secrets
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from cryptography.exceptions import InvalidTag
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import discovery, llm
@@ -19,6 +21,7 @@ from .jobstore import JobStore
 from .match import rank
 from .extract import MAX_BYTES, ExtractError, extract
 from .parser import parse_resume
+from .vault import STATUSES, Vault, VaultError
 
 HOME = Path(os.environ.get("JOBPILOT_HOME", Path.home() / ".jobpilot"))
 TOKEN_FILE = HOME / "token"
@@ -41,16 +44,9 @@ def load_token() -> str:
     return tok
 
 
-def audit(action: str, **detail: object) -> None:
-    """Append-only audit trail. Counts and sizes only; never resume text or personal values."""
-    HOME.mkdir(parents=True, exist_ok=True)
-    with (HOME / "audit.jsonl").open("a") as f:
-        f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "action": action, **detail}) + "\n")
-
-
 class FieldIn(BaseModel):
     kind: Literal["text", "textarea", "select", "radio"]
-    max_length: int | None = Field(default=None, ge=1, le=10000)
+    max_length: int | None = Field(default=None, ge=1)
     options: list[str] = Field(default_factory=list, max_length=40)
 
     @field_validator("options")
@@ -69,7 +65,7 @@ class AnswerIn(BaseModel):
     question: str = Field(min_length=3, max_length=800)
     field: FieldIn
     job: JobIn = Field(default_factory=JobIn)
-    profile: dict
+    profile: dict | None = None  # default: the stored profile
     model: str = Field(default="qwen2.5:7b", max_length=80)
 
 
@@ -88,13 +84,47 @@ class FiltersIn(BaseModel):
 
 
 class MatchIn(BaseModel):
-    profile: dict
+    profile: dict | None = None  # default: the stored profile
     filters: FiltersIn = Field(default_factory=FiltersIn)
     limit: int = Field(default=100, ge=1, le=500)
 
 
 class SourceIn(BaseModel):
     board: str = Field(min_length=3, max_length=500)
+
+
+class ProfileIn(BaseModel):
+    profile: dict
+
+
+class ResumeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    type: str = Field(default="application/pdf", max_length=120)
+    b64: str = Field(min_length=1, max_length=MAX_BYTES * 4 // 3 + 8)
+
+
+class AnswerRecord(BaseModel):
+    label: str = Field(max_length=1000)
+    value: str = Field(max_length=20000)
+    source: Literal["profile", "saved", "ai", "you"] = "you"
+
+
+class ApplicationIn(BaseModel):
+    url: str = Field(max_length=2000, pattern=r"^https?://")
+    title: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=200)
+    answers: list[AnswerRecord] = Field(default_factory=list, max_length=300)
+
+
+class ApplicationPatch(BaseModel):
+    status: Literal[STATUSES] | None = None  # type: ignore[valid-type]
+    notes: str | None = Field(default=None, max_length=5000)
+
+
+class AuditIn(BaseModel):
+    action: str = Field(max_length=60)
+    url: str = Field(default="", max_length=2000)
+    detail: dict[str, int] = Field(default_factory=dict, max_length=20)  # counts only, never text
 
 
 ChatFactory = Callable[[str], Callable[[list[dict], dict], dict]]
@@ -112,9 +142,29 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"^chrome-extension://[a-p]{32}$",
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
+
+    vault = Vault(HOME)
+
+    def audit(action: str, **detail: object) -> None:
+        """Counts and sizes only; never resume text, questions, answers or personal values."""
+        vault.audit(action, detail)
+
+    @app.exception_handler(VaultError)
+    def vault_error(_: Request, e: VaultError) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, status_code=503)
+
+    @app.exception_handler(InvalidTag)
+    def damaged(_: Request, e: InvalidTag) -> JSONResponse:
+        return JSONResponse({"detail": "A stored record is damaged and cannot be decrypted."}, status_code=503)
+
+    def stored_profile(given: dict | None) -> dict:
+        p = given if given is not None else vault.get("profile")
+        if p is None:
+            raise HTTPException(409, "No profile saved yet. Fill it in on the Options page.")
+        return p
 
     def auth(authorization: str = Header(default="")) -> None:
         sent = authorization.removeprefix("Bearer ").strip()
@@ -176,7 +226,7 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
             field_kind=req.field.kind,
             options=req.field.options,
             max_chars=req.field.max_length,
-            profile=req.profile,
+            profile=stored_profile(req.profile),
             company=req.job.company,
             title=req.job.title,
             description=req.job.description,
@@ -217,11 +267,84 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
 
     @app.post("/jobs/match", dependencies=[Depends(auth)])
     def match_jobs(req: MatchIn) -> dict:
-        return rank(store.jobs(), req.profile, req.filters.model_dump(), req.limit)
+        return rank(store.jobs(), stored_profile(req.profile), req.filters.model_dump(), req.limit)
 
     @app.delete("/jobs", dependencies=[Depends(auth)])
     def wipe_jobs() -> dict:
         store.wipe()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ private data (encrypted, see vault.py)
+    @app.get("/private", dependencies=[Depends(auth)])
+    def private() -> dict:
+        r = vault.get("resume")
+        return {"profile": vault.get("profile"), "resume_name": r["name"] if r else "", "key_storage": vault.key_storage()}
+
+    @app.put("/profile", dependencies=[Depends(auth)])
+    def put_profile(req: ProfileIn) -> dict:
+        vault.put("profile", req.profile)
+        audit("profile_saved")
+        return {"ok": True}
+
+    @app.get("/resume", dependencies=[Depends(auth)])
+    def get_resume() -> dict:
+        r = vault.get("resume")
+        if not r:
+            raise HTTPException(404, "No resume stored")
+        return r
+
+    @app.put("/resume", dependencies=[Depends(auth)])
+    def put_resume(req: ResumeIn) -> dict:
+        try:
+            size = len(base64.b64decode(req.b64, validate=True))
+        except binascii.Error as e:
+            raise HTTPException(422, "The resume file is damaged") from e
+        if size > MAX_BYTES:
+            raise HTTPException(413, "Resume must be under 10 MB")
+        vault.put("resume", req.model_dump())
+        audit("resume_saved", bytes=size)
+        return {"ok": True}
+
+    @app.get("/applications", dependencies=[Depends(auth)])
+    def applications() -> list[dict]:
+        return vault.applications()
+
+    @app.post("/applications", dependencies=[Depends(auth)])
+    def add_application(req: ApplicationIn) -> dict:
+        a = vault.record(req.url, req.title, req.company, [x.model_dump() for x in req.answers])
+        audit("application_recorded", answers=len(req.answers))
+        return {"id": a["id"], "status": a["status"]}
+
+    @app.patch("/applications/{app_id}", dependencies=[Depends(auth)])
+    def change_application(app_id: str, req: ApplicationPatch) -> dict:
+        a = vault.update(app_id, **req.model_dump(exclude_none=True))
+        if not a:
+            raise HTTPException(404, "No such application")
+        audit("application_" + (req.status or "note"))
+        return a
+
+    @app.delete("/applications/{app_id}", dependencies=[Depends(auth)])
+    def delete_application(app_id: str) -> dict:
+        if not vault.forget(app_id):
+            raise HTTPException(404, "No such application")
+        audit("application_deleted")
+        return {"ok": True}
+
+    @app.get("/audit", dependencies=[Depends(auth)])
+    def audit_trail(limit: int = 100) -> list[dict]:
+        return vault.audit_trail(max(1, min(limit, 1000)))
+
+    @app.post("/audit", dependencies=[Depends(auth)])
+    def add_audit(req: AuditIn) -> dict:
+        vault.audit(req.action, req.detail, req.url)
+        return {"ok": True}
+
+    @app.delete("/everything", dependencies=[Depends(auth)])
+    def delete_everything() -> dict:
+        """'Delete all my data': private store, its key, job boards and the old log. The access token stays, it is not personal."""
+        store.wipe()
+        (HOME / "audit.jsonl").unlink(missing_ok=True)  # written by versions before the encrypted trail
+        vault.wipe()
         return {"ok": True}
 
     return app

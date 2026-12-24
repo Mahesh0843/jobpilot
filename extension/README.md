@@ -1,6 +1,6 @@
 # JobPilot extension (prototype)
 
-Chrome extension (Manifest V3) that autofills job application forms from a profile stored **only in your browser**.
+Chrome extension (Manifest V3) that autofills job application forms from a profile stored encrypted **on your own computer**.
 It never clicks Submit and never touches password fields. You review and submit yourself.
 
 ## Install (about 2 minutes)
@@ -13,11 +13,14 @@ npm run build
 
 1. Open `chrome://extensions`, switch on **Developer mode**.
 2. Click **Load unpacked** and choose the `extension/dist` folder.
-3. The Options page opens. Fill in your profile, upload your resume, click **Save**.
+3. Start the backend (`backend/README.md`) and copy the token it prints.
+4. The Options page opens. Paste the token, click **Connect**, fill in your profile, upload your resume, click **Save**.
 
-## Import from your resume (optional, M1)
+The backend must be running when you first use JobPilot after opening Chrome. After that, autofill works from a copy in memory until you close the browser; attaching your resume, AI answers and job search always need it.
 
-Start the local backend (`backend/README.md`), paste its token into Options, upload your resume, click **Parse my resume into the form**.
+## Import from your resume (M1)
+
+Upload your resume and click **Parse my resume into the form**.
 You get a draft with the uncertain parts highlighted. Nothing is saved until you click **Save**. Parsing never touches your CTC, notice period, work authorization, diversity answers, or saved answers.
 
 ## Find matching jobs (M4)
@@ -32,8 +35,8 @@ Never drafted by AI: salary/CTC, notice period, work authorization, diversity qu
 
 ## Use
 
-- **Known job sites** (Greenhouse, Lever, Ashby, Workday, iCIMS, Workable, SmartRecruiters, Recruitee, Google Forms, Microsoft Forms): open the application link and the form fills itself. A panel at the bottom-right shows what happened.
-- **Any other company page**: open it and click the JobPilot toolbar icon.
+- **Known job sites** (Greenhouse, Lever, Ashby, Workday, iCIMS, Workable, SmartRecruiters, Recruitee): open the application link and the form fills itself. A panel at the bottom-right shows what happened.
+- **Any other company page, Google Forms, Microsoft Forms**: open it and click the JobPilot toolbar icon. Anyone can create a Google or Microsoft form, so those are never filled just by opening them.
 - **LinkedIn, Naukri, Indeed, Glassdoor and similar**: the extension refuses to run. Apply there manually.
 
 Colors: green = filled from your profile; amber = filled but please confirm (legal answers, saved answers); red = left blank, needs you.
@@ -42,6 +45,15 @@ Existing text you typed is never overwritten. Click **Re-run** in the panel afte
 ## Your resume needs one extra click
 
 Many sites upload a file to the employer the moment it is attached, before you press Submit. So opening a page never attaches your resume: click **Attach resume** in the panel (or the toolbar icon).
+
+## Your application history
+
+When you click Submit, JobPilot saves the job, the time and the exact answers in the form, and marks each as from your profile, a saved answer, an AI draft, or typed by you. Passwords are never saved. See **Your applications** in Options.
+If the site shows a thank-you message, the status becomes "Submitted". Otherwise it stays "Submit clicked": check that it went through and set it yourself. Forms spread over several separate pages are saved as separate records.
+
+## Privacy
+
+Code running inside job pages cannot read your profile, resume or token. It asks the background worker for one field's value at a time, and only real clicks work on JobPilot's panel. A site can still read what is typed into its own form, even before you submit. To control that, turn off "Autofill when I open an application page" and click the toolbar icon instead.
 
 ## What it will not do
 
@@ -52,9 +64,9 @@ Many sites upload a file to the employer the moment it is attached, before you p
 ## Develop
 
 ```bash
-npm test          # 85 unit tests: field mapper, profile editor, AI-question detection
+npm test          # unit tests
 npm run typecheck
-npm run e2e       # real Chromium: autofill on fixture forms (60) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27) + job search (15)
+npm run e2e       # real Chromium + real backend: autofill, Options, AI answers with a misbehaving fake model, jobs, records
 ```
 
 Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `src/content.ts` (page logic and panel),
@@ -64,8 +76,6 @@ Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `
 
 - Checked against live Greenhouse forms (GitLab, Figma, Cloudflare) with nothing submitted. Lever and Ashby forms are only tested on fixtures: their robots.txt rules out automated testing.
 - The city search on Greenhouse is only tested on a fixture.
-- Profile and resume are stored unencrypted in `chrome.storage.local` (encryption is planned, see `docs/PLAN.md`).
-- Resume parsing needs the local backend running (see `backend/README.md`); typing the profile by hand still works without it.
 - AI answers are off by default and only tested against fake models, never a real one.
 - Google Forms / Microsoft Forms / Workday use the generic filler. Dedicated adapters, custom dropdowns, and file pickers on those sites are untested.
 - Frames from other domains are only covered when the frame's own site is in the match list.

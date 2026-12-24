@@ -314,6 +314,10 @@ export function splitName(full: string): { first: string; last: string } {
   return { first: parts[0], last: parts.slice(1).join(" ") };
 }
 
+export function cityOf(p: Profile | null): string {
+  return p?.basics.location.city ?? "";
+}
+
 function isChoice(d: FieldDescriptor): boolean {
   return d.kind === "select" || d.kind === "radio";
 }

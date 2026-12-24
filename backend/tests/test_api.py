@@ -53,9 +53,9 @@ def test_untrusted_host_is_rejected(client):
 
 def test_audit_log_never_contains_resume_text(client, tmp_path):
     post(client, make_pdf(RESUME_A))
-    log = (tmp_path / "audit.jsonl").read_text()
-    entry = json.loads(log.splitlines()[-1])
-    assert entry["action"] == "parse" and entry["work"] == 2
+    trail = client.get("/audit", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+    log = json.dumps(trail)
+    assert trail[0]["action"] == "parse" and trail[0]["detail"]["work"] == 2
     for secret in ("ravi.reddy@example.com", "Acme", "98765", "Spring Boot"):
         assert secret not in log
 

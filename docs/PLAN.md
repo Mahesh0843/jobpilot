@@ -2,6 +2,28 @@
 
 Status: **DRAFT for approval** · Date: 2026-12-02 · Scope: single user (you), local-first, free tiers + ~$5–10/month LLM
 
+## Status and what changed (updated 2026-12-24)
+
+Sections 0 to 11 are the original plan. Where they differ from this section, this section is right.
+
+| Milestone | State |
+|---|---|
+| M1 resume parser and profile editor | Done, with encryption |
+| M2 autofill | Done. Checked on live Greenhouse forms; Lever and Ashby on fixtures only |
+| M3 screening answers | Done for questions, tested with fake models only. Cover letters and bullet suggestions are not built |
+| M4 discovery and matching | Done |
+| Application record | Done early (part of M6), because M5 needs it |
+| M5 review queue, M6 tracker and reminders, M7 Workday | Next |
+
+**Architecture as built**
+- **Backend owns all private data:** `vault.sqlite3` (profile, resume, applications, audit trail), AES-256-GCM per record, key in the system keychain. Public job listings are in a separate, unencrypted `jobs.sqlite3`.
+- **Background worker** keeps the profile in memory only (`chrome.storage.session`), so autofill survives a stopped backend. It returns one field value at a time; content scripts cannot read extension storage.
+- **Content script** finds fields, types values, shows the panel, and records what was in the form when you click Submit.
+- **Pages:** Options, Jobs and Applications are plain TypeScript extension pages. There is no separate React dashboard, and `field-mapper` is `extension/src/mapper.ts`, not a package.
+- **LangGraph** is used for screening answers only. Parsing and matching are plain code.
+- **One list of blocked sites:** `shared/denied-hosts.json`, used by both sides.
+- **Not built, on purpose:** profile versions and a hash-chained audit log. Records are authenticated by the encryption instead.
+
 ## 0. Decisions locked from your answers, and assumptions I made
 
 | Topic | Decision | Source |

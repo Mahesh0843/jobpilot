@@ -13,9 +13,8 @@ const ATS = [
   "https://*.workable.com/*",
   "https://*.smartrecruiters.com/*",
   "https://*.recruitee.com/*",
-  "https://docs.google.com/forms/*",
-  "https://forms.office.com/*",
-  "https://forms.microsoft.com/*",
+  // Google and Microsoft Forms are left out on purpose: anyone can create one to collect your details,
+  // so they are only filled after you click the toolbar icon.
 ];
 const matches = dev ? [...ATS, "http://127.0.0.1/*", "http://localhost/*"] : ATS;
 
@@ -35,14 +34,15 @@ const manifest = {
 fs.rmSync("dist", { recursive: true, force: true });
 fs.mkdirSync("dist", { recursive: true });
 await esbuild.build({
-  entryPoints: { content: "src/content.ts", background: "src/background.ts", options: "src/options.ts", jobs: "src/jobs.ts" },
+  entryPoints: { content: "src/content.ts", background: "src/background.ts", options: "src/options.ts", jobs: "src/jobs.ts", applications: "src/applications.ts" },
   outdir: "dist",
   bundle: true,
   format: "iife",
   target: "chrome110",
   minify: false,
+  define: { __DEV__: String(dev) },
   logLevel: "info",
 });
-for (const page of ["options.html", "jobs.html"]) fs.copyFileSync(`src/${page}`, `dist/${page}`);
+for (const page of ["options.html", "jobs.html", "applications.html"]) fs.copyFileSync(`src/${page}`, `dist/${page}`);
 fs.writeFileSync("dist/manifest.json", JSON.stringify(manifest, null, 2));
 console.log(`built dist/ (${dev ? "DEV: also matches localhost" : "production matches"})`);

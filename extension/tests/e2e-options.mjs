@@ -1,106 +1,47 @@
 // End-to-end for M1: real backend + real extension. Uploads a real PDF, clicks Parse, checks the form.
 // Requires: backend venv (cd ../backend && python3 -m venv --system-site-packages .venv && .venv/bin/pip install fastapi httpx)
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { backendDir, checker, py, start } from "./helpers.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
-let playwright;
-try {
-  playwright = require("playwright");
-} catch {
-  playwright = require("/opt/node-tools/node_modules/playwright");
-}
-const { chromium } = playwright;
-
-const dist = path.resolve(here, "../dist");
-const backend = path.resolve(here, "../../backend");
-const py = path.join(backend, ".venv/bin/python");
-
+const { check, finish } = checker();
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jp-m1-"));
 const resumePath = path.join(tmp, "Ravi_Kumar_Resume.pdf");
-execFileSync(py, ["-c", `from tests.samples import RESUME_A, make_pdf; open(${JSON.stringify(resumePath)},'wb').write(make_pdf(RESUME_A))`], { cwd: backend });
+execFileSync(py, ["-c", `from tests.samples import RESUME_A, make_pdf; open(${JSON.stringify(resumePath)},'wb').write(make_pdf(RESUME_A))`], { cwd: backendDir });
 
-const port = await new Promise((res) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => {
-    const p = s.address().port;
-    s.close(() => res(p));
-  });
-});
-const token = "e2e-token-" + Math.random().toString(36).slice(2);
-fs.writeFileSync(path.join(tmp, "token"), token);
-const server = spawn(py, ["-m", "app"], { cwd: backend, env: { ...process.env, JOBPILOT_HOME: tmp, JOBPILOT_PORT: String(port) }, stdio: "ignore" });
-
-let passed = 0;
-let failed = 0;
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  ok ? passed++ : failed++;
-  console.log(`${ok ? "  ok  " : " FAIL "} ${name}${ok ? "" : `\n         expected ${JSON.stringify(expected)}\n         got      ${JSON.stringify(actual)}`}`);
-}
-
-async function waitForServer() {
-  for (let i = 0; i < 50; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/health`);
-      if (r.ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error("backend did not start");
-}
-
-const userData = path.join(tmp, "chrome");
-let context;
+// Pre-existing preferences that parsing must never overwrite.
+const profile = {
+  basics: { name: "", email: "", phone: "", summary: "", location: { city: "", region: "", countryCode: "", postalCode: "", address: "" }, profiles: [] },
+  work: [{ name: "", position: "", startDate: "", endDate: "", summary: "" }],
+  education: [], skills: [],
+  extensions: { expectedCTC: "28 LPA", noticePeriodDays: 60, authorizedCountries: ["IN"], gender: "female", savedAnswers: [{ question: "Why us?", answer: "Because." }] },
+};
+const jp = await start({ profile, connect: false });
 try {
-  await waitForServer();
-  context = await chromium.launchPersistentContext(userData, {
-    channel: "chromium",
-    headless: true,
-    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
-  });
-  let sw = context.serviceWorkers()[0];
-  if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
-  // First install opens the Options page and may reuse a blank tab: let that happen before we open ours.
-  for (let i = 0; i < 100 && !context.pages().some((p) => p.url().includes("options.html")); i++) await new Promise((r) => setTimeout(r, 50));
-  const extId = new URL(sw.url()).host;
-
-  // Pre-existing preferences that parsing must never overwrite.
-  await sw.evaluate(async () => {
-    await chrome.storage.local.set({
-      profile: {
-        basics: { name: "", email: "", phone: "", summary: "", location: { city: "", region: "", countryCode: "", postalCode: "", address: "" }, profiles: [] },
-        work: [{ name: "", position: "", startDate: "", endDate: "", summary: "" }],
-        education: [], skills: [],
-        extensions: { expectedCTC: "28 LPA", noticePeriodDays: 60, authorizedCountries: ["IN"], gender: "female", savedAnswers: [{ question: "Why us?", answer: "Because." }] },
-      },
-    });
-  });
-
-  const page = await context.newPage();
-  await page.goto(`chrome-extension://${extId}/options.html`);
+  const page = await jp.context.newPage();
+  await page.goto(`${jp.extension}/options.html`);
   const v = (sel) => page.$eval(sel, (e) => e.value);
+  const says = (id, re) => page.waitForFunction(([i, r]) => new RegExp(r).test(document.getElementById(i).textContent), [id, re.source], { timeout: 15000 });
+  const stored = () => jp.api("GET", "/private").then((r) => r.profile);
 
-  console.log("\nParse without a token / backend down");
-  await page.setInputFiles("#resume", resumePath);
-  await page.waitForFunction(() => document.querySelector("#resumeInfo").textContent.includes("Ravi_Kumar_Resume.pdf"));
-  await page.fill("#backendUrl", `http://127.0.0.1:${port}`);
-  await page.click("#parse");
-  check("asks for the token", await page.textContent("#parseStatus"), "Paste the backend token first.");
+  console.log("\nConnecting");
+  await page.fill('[data-path="basics.name"]', "Typed Before Connecting");
+  await page.click("#save");
+  check("saving is blocked until connected, so an empty form cannot overwrite your data", [/Connect to the backend first/.test(await page.textContent("#status")), (await stored()).extensions.expectedCTC], [true, "28 LPA"]);
+  await page.fill("#backendUrl", jp.url);
+  await page.click("#connect"); await says("connection", /Paste the backend token/);
   await page.fill("#backendToken", "wrong-token");
-  await page.click("#parse");
-  await page.waitForFunction(() => /token/i.test(document.querySelector("#parseStatus").textContent) && !/Parsing/.test(document.querySelector("#parseStatus").textContent));
-  check("wrong token is rejected with a clear message", /Missing or wrong token/.test(await page.textContent("#parseStatus")), true);
+  await page.click("#connect"); await says("connection", /Missing or wrong token/);
+  check("missing and wrong tokens give clear messages", true, true);
+  await page.fill("#backendToken", jp.token);
+  await page.click("#connect"); await says("connection", /^Connected/);
+  check("warns when no keychain is available", /No keychain was found/.test(await page.textContent("#connection")), true);
 
-  console.log("\nParse with the right token");
-  await page.fill("#backendToken", token);
-  await page.click("#parse");
-  await page.waitForFunction(() => document.querySelector("#parseStatus").textContent.startsWith("Draft loaded"), null, { timeout: 15000 });
+  console.log("\nParse");
+  await page.setInputFiles("#resume", resumePath); await says("resumeInfo", /Stored: Ravi_Kumar_Resume.pdf/);
+  await page.click("#parse"); await says("parseStatus", /^Draft loaded/);
   check("name", await v('[data-path="basics.name"]'), "Ravi Kumar Reddy");
   check("email", await v('[data-path="basics.email"]'), "ravi.reddy@example.com");
   check("phone", (await v('[data-path="basics.phone"]')).replace(/\s/g, ""), "+919876543210");
@@ -117,7 +58,7 @@ try {
   check("preferences untouched: gender", await v('[data-path="extensions.gender"]'), "female");
   check("years estimate is flagged for review", await page.$eval('[data-path="extensions.yearsExperience"]', (e) => e.classList.contains("check")), true);
   check("warnings list is shown", /Estimated from your job dates/.test(await page.textContent("#warnings")), true);
-  const before = await sw.evaluate(async () => (await chrome.storage.local.get("profile")).profile.basics.name);
+  const before = (await stored()).basics.name;
   check("draft is NOT saved until you click Save", before, "");
   if (process.env.SHOT) {
     await page.setViewportSize({ width: 900, height: 1500 });
@@ -127,7 +68,7 @@ try {
   console.log("\nSave, then the autofill pipeline sees the parsed profile");
   await page.click("#save");
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Saved");
-  const saved = await sw.evaluate(async () => (await chrome.storage.local.get("profile")).profile);
+  const saved = await stored();
   check("saved name", saved.basics.name, "Ravi Kumar Reddy");
   check("saved work[0] is the current job", [saved.work[0].name, saved.work[0].position], ["Acme Tech Pvt Ltd", "Backend Engineer"]);
   check("saved work keeps the job description", /Spring Boot APIs serving 2M requests\/day/.test(saved.work[0].summary), true);
@@ -135,14 +76,27 @@ try {
   check("saved skills count", saved.skills.length, 8);
   check("CTC preference survived", saved.extensions.expectedCTC, "28 LPA");
 
-  console.log("\nBackend hygiene");
-  const audit = fs.readFileSync(path.join(tmp, "audit.jsonl"), "utf8");
-  check("audit log has the parse event", audit.includes('"action": "parse"'), true);
-  check("audit log contains no resume contents", ["ravi.reddy@example.com", "Acme", "Spring Boot"].some((s) => audit.includes(s)), false);
+  console.log("\nStorage");
+  const trail = await jp.api("GET", "/audit");
+  check("audit trail has the parse event, without resume contents", [trail.some((e) => e.action === "parse"), ["ravi.reddy@example.com", "Acme", "Spring Boot"].some((t) => JSON.stringify(trail).includes(t))], [true, false]);
+  const onDisk = Buffer.concat(fs.readdirSync(jp.home).filter((f) => fs.statSync(path.join(jp.home, f)).isFile()).map((f) => fs.readFileSync(path.join(jp.home, f)))).toString("latin1");
+  check("nothing personal is readable in the backend's files", ["ravi.reddy", "Acme", "28 LPA", "Ravi_Kumar_Resume"].some((t) => onDisk.includes(t)), false);
+  check("nothing personal is left in the browser's permanent storage", Object.keys(await jp.sw.evaluate(() => chrome.storage.local.get())), ["settings"]);
+
+  console.log("\nMoving data from the old unencrypted version");
+  await jp.api("DELETE", "/everything");
+  await jp.sw.evaluate((p) => Promise.all([chrome.storage.session.clear(), chrome.storage.local.set({ profile: p, resume: { name: "old.pdf", type: "application/pdf", b64: "aGk=" }, auditLog: [{}] })]), { ...profile, basics: { ...profile.basics, name: "Old Data" } });
+  await page.reload(); await says("resumeInfo", /old.pdf/);
+  check("profile and resume moved to the encrypted store", [await v('[data-path="basics.name"]'), (await jp.api("GET", "/resume")).b64], ["Old Data", "aGk="]);
+  check("the unencrypted copy is gone", Object.keys(await jp.sw.evaluate(() => chrome.storage.local.get())), ["settings"]);
+
+  console.log("\nDelete all my data");
+  page.on("dialog", (d) => d.accept("DELETE"));
+  await page.click("#wipe"); await says("status", /All data deleted/);
+  const after = await jp.api("GET", "/private");
+  check("backend and browser are empty", [after.profile, after.resume_name, await jp.sw.evaluate(async () => Object.keys({ ...(await chrome.storage.local.get()), ...(await chrome.storage.session.get()) }))], [null, "", []]);
 } finally {
-  await context?.close();
-  server.kill();
+  await jp.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 }
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+finish();

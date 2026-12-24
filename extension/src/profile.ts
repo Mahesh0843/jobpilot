@@ -1,6 +1,8 @@
 // Profile shape: JSON Resume (basics/work/education/skills) + JobPilot extensions.
 // Pure types and helpers only. No chrome.* access here so the mapper stays unit-testable.
 
+import DENIED_HOSTS from "../../shared/denied-hosts.json";
+
 export interface Profile {
   basics: {
     name: string;
@@ -112,20 +114,8 @@ export function withDefaults(p: Partial<Profile> | null | undefined): Profile {
 
 /**
  * Sites that forbid automation. The extension refuses to run on them; you apply manually.
- * Matched against the hostname (exact or subdomain).
+ * Same list as the backend. Matched against the hostname (exact or subdomain).
  */
-export const DENIED_HOSTS = [
-  "linkedin.com",
-  "naukri.com",
-  "indeed.com",
-  "glassdoor.com",
-  "glassdoor.co.in",
-  "instahyre.com",
-  "foundit.in",
-  "monster.com",
-  "wellfound.com",
-  "angel.co",
-];
 
 export function isDeniedHost(host: string): boolean {
   const h = host.toLowerCase();
