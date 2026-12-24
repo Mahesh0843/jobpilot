@@ -234,13 +234,16 @@ async function init(): Promise<void> {
 
   $("wipe").addEventListener("click", async () => {
     if (prompt("This deletes your profile, resume, settings and audit log from this browser.\nType DELETE to confirm.") !== "DELETE") return;
+    const old = await getSettings();
     await deleteAll();
+    // Job boards and listings are public data, but the choice of companies is yours: clear that too.
+    const cleared = !old.backendToken || (await fetch(old.backendUrl.replace(/\/$/, "") + "/jobs", { method: "DELETE", headers: { Authorization: `Bearer ${old.backendToken}` } }).then((r) => r.ok, () => false));
     profile = emptyProfile();
     render(profile);
     clearChecks();
     await renderResume();
     await renderAudit();
-    flash("All data deleted");
+    flash(cleared ? "All data deleted" : "Browser data deleted. Backend was not reachable: delete ~/.jobpilot yourself");
   });
 }
 

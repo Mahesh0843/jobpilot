@@ -107,6 +107,8 @@ try {
   context = await chromium.launchPersistentContext(path.join(tmp, "chrome"), { channel: "chromium", headless: true, args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] });
   let sw = context.serviceWorkers()[0];
   if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
+  // First install opens the Options page and may reuse a blank tab: let that happen before we open ours.
+  for (let i = 0; i < 100 && !context.pages().some((p) => p.url().includes("options.html")); i++) await new Promise((r) => setTimeout(r, 50));
   const setSettings = (useAiAnswers) =>
     sw.evaluate(async ([p, s]) => chrome.storage.local.set({ profile: p, settings: s }), [profile, { autofillOnOpen: true, backendUrl: `http://127.0.0.1:${apiPort}`, backendToken: token, useLlm: false, useAiAnswers, llmModel: "test-model" }]);
   const url = `http://127.0.0.1:${fixturePort}/screening.html`;

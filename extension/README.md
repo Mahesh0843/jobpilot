@@ -20,6 +20,11 @@ npm run build
 Start the local backend (`backend/README.md`), paste its token into Options, upload your resume, click **Parse my resume into the form**.
 You get a draft with the uncertain parts highlighted. Nothing is saved until you click **Save**. Parsing never touches your CTC, notice period, work authorization, diversity answers, or saved answers.
 
+## Find matching jobs (M4)
+
+In Options, click **Find matching jobs**. Paste a Greenhouse, Lever or Ashby job link for each company you like, set your filters, and click **Find matching jobs**. Each job gets a 0-100 score with its reasons, the skills you have, and the ones the ad names that you don't list. **Open application** opens the form, where autofill takes over.
+Scoring is plain code, so it is free and instant. LinkedIn, Naukri, Indeed and similar sites are refused: search and apply there yourself.
+
 ## AI-drafted screening answers (optional, M3)
 
 Turn on **AI-drafted screening answers** in Options (needs the backend and Ollama, see `backend/README.md`). When a form has a question the rules can't map ("Describe a project you are proud of", "Do you have experience with Spring Boot?"), the extension asks your local model, which can use **only facts from your profile**. The backend checks every draft in code and throws away anything not backed by your profile. Drafts are amber: read them before submitting.
@@ -49,7 +54,7 @@ Many sites upload a file to the employer the moment it is attached, before you p
 ```bash
 npm test          # 85 unit tests: field mapper, profile editor, AI-question detection
 npm run typecheck
-npm run e2e       # real Chromium: autofill on fixture forms (60) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27)
+npm run e2e       # real Chromium: autofill on fixture forms (60) + resume parsing (27) + AI answers with a deliberately misbehaving fake model (27) + job search (15)
 ```
 
 Layout: `src/mapper.ts` (pure mapping rules), `src/dom.ts` (find/fill fields), `src/content.ts` (page logic and panel),

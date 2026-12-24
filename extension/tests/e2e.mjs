@@ -84,6 +84,8 @@ const context = await chromium.launchPersistentContext(userData, {
 try {
   let sw = context.serviceWorkers()[0];
   if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
+  // First install opens the Options page and may reuse a blank tab: let that happen before we open ours.
+  for (let i = 0; i < 100 && !context.pages().some((p) => p.url().includes("options.html")); i++) await new Promise((r) => setTimeout(r, 50));
   await sw.evaluate(async ([p, r]) => chrome.storage.local.set({ profile: p, resume: r }), [profile, resume]);
 
   async function open(file) {

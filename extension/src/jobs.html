@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>JobPilot: jobs</title>
+<style>
+  body{font:14px/1.45 system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#111}
+  h1{font-size:20px} h2{font-size:15px;margin:22px 0 6px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
+  label{display:block;margin:8px 0 2px;font-weight:600;font-size:13px} small{color:#6b7280;font-weight:400}
+  input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font:inherit} input[type=checkbox]{width:auto}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+  button{font:inherit;padding:6px 12px;border:1px solid #d1d5db;background:#f9fafb;border-radius:6px;cursor:pointer;margin:6px 6px 0 0} button:disabled{opacity:.5}
+  .primary{background:#2563eb;color:#fff;border-color:#2563eb}
+  .job{display:grid;grid-template-columns:52px 1fr auto;gap:12px;border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;margin:8px 0}
+  .score{font-size:20px;font-weight:700;text-align:center} .t{font-weight:600} .job ul{margin:4px 0;padding-left:18px;color:#374151;font-size:13px}
+  .tag{display:inline-block;border-radius:999px;padding:0 8px;font-size:12px;margin:2px 4px 0 0;background:#dcfce7} .tag.miss{background:#f3f4f6;color:#4b5563} .new{background:#dbeafe}
+  .src{display:flex;justify-content:space-between;align-items:center} .err{color:#b91c1c} #status{margin-left:8px}
+</style></head><body>
+<h1>Jobs that match your profile</h1>
+<small>Listings come from official public job APIs only. For LinkedIn, Naukri or Indeed, search on their site and apply there yourself.</small>
+
+<h2>Company job boards</h2>
+<label for="board">Add a board <small>(paste any Greenhouse, Lever or Ashby job link)</small></label>
+<input id="board" placeholder="https://job-boards.greenhouse.io/gitlab">
+<button id="add">Add board</button><div id="sources"></div>
+
+<h2>Filters <small>(comma-separated; empty = no filter)</small></h2>
+<div class="row">
+  <div><label for="roles">Roles</label><input id="roles" data-f="roles" placeholder="backend engineer, software engineer"></div>
+  <div><label for="locations">Locations</label><input id="locations" data-f="locations" placeholder="India"></div>
+  <div><label for="inc">Must mention one of</label><input id="inc" data-f="include_keywords"></div>
+  <div><label for="exc">Hide if it mentions</label><input id="exc" data-f="exclude_keywords"></div>
+  <div><label for="com">Excluded companies</label><input id="com" data-f="excluded_companies"></div>
+  <div class="row"><div><label for="sal">Minimum yearly salary</label><input id="sal" type="number" min="0"></div><div><label for="cur">Currency</label><input id="cur" maxlength="3" placeholder="INR"></div></div>
+</div>
+<label style="font-weight:400"><input type="checkbox" id="remote"> Include remote jobs open to my location</label>
+<button class="primary" id="go">Find matching jobs</button><span id="status" role="status"></span>
+
+<h2>Matches</h2><div id="summary"></div><div id="jobs"></div>
+<script src="jobs.js"></script></body></html>

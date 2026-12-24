@@ -13,8 +13,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field, field_validator
 
-from . import llm
+from . import discovery, llm
 from .answer import answer_question
+from .jobstore import JobStore
+from .match import rank
 from .extract import MAX_BYTES, ExtractError, extract
 from .parser import parse_resume
 
@@ -71,6 +73,30 @@ class AnswerIn(BaseModel):
     model: str = Field(default="qwen2.5:7b", max_length=80)
 
 
+Words = list[str]
+
+
+class FiltersIn(BaseModel):
+    roles: Words = Field(default_factory=list, max_length=30)
+    locations: Words = Field(default_factory=list, max_length=30)
+    remote: bool = True
+    include_keywords: Words = Field(default_factory=list, max_length=50)
+    exclude_keywords: Words = Field(default_factory=list, max_length=50)
+    excluded_companies: Words = Field(default_factory=list, max_length=200)
+    salary_min: float | None = Field(default=None, ge=0)
+    currency: str = Field(default="", max_length=3)
+
+
+class MatchIn(BaseModel):
+    profile: dict
+    filters: FiltersIn = Field(default_factory=FiltersIn)
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class SourceIn(BaseModel):
+    board: str = Field(min_length=3, max_length=500)
+
+
 ChatFactory = Callable[[str], Callable[[list[dict], dict], dict]]
 
 
@@ -86,8 +112,8 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"^chrome-extension://[a-p]{32}$",
-        allow_methods=["GET", "POST"],
-        allow_headers=["Authorization"],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     def auth(authorization: str = Header(default="")) -> None:
@@ -159,6 +185,44 @@ def create_app(token: str | None = None, chat_factory: ChatFactory | None = None
         # Counts only: never the question, the answer, or any profile value.
         audit("answer", status=result["status"], kind=req.field.kind, attempts=result["attempts"], cited=len(result["citations"]))
         return result
+
+    store = JobStore(HOME / "jobs.sqlite3")
+
+    @app.get("/sources", dependencies=[Depends(auth)])
+    def sources() -> list[dict]:
+        return store.sources()
+
+    @app.post("/sources", dependencies=[Depends(auth)])
+    def add_source(req: SourceIn) -> dict:
+        try:
+            ats, token = discovery.parse_source(req.board)
+        except discovery.SourceError as e:
+            raise HTTPException(422, str(e)) from e
+        return {"id": store.add_source(ats, token), "ats": ats, "token": token}
+
+    @app.delete("/sources/{source_id}", dependencies=[Depends(auth)])
+    def remove_source(source_id: int) -> dict:
+        if not store.remove_source(source_id):
+            raise HTTPException(404, "No such job board")
+        return {"ok": True}
+
+    @app.post("/jobs/refresh", dependencies=[Depends(auth)])
+    def refresh_jobs() -> list[dict]:
+        try:
+            res = discovery.refresh(store)
+        except discovery.SourceError as e:
+            raise HTTPException(409, str(e)) from e
+        audit("jobs_refresh", boards=len(res), polled=sum(r["status"] == "ok" for r in res), errors=sum(r["status"] == "error" for r in res))
+        return res
+
+    @app.post("/jobs/match", dependencies=[Depends(auth)])
+    def match_jobs(req: MatchIn) -> dict:
+        return rank(store.jobs(), req.profile, req.filters.model_dump(), req.limit)
+
+    @app.delete("/jobs", dependencies=[Depends(auth)])
+    def wipe_jobs() -> dict:
+        store.wipe()
+        return {"ok": True}
 
     return app
 
