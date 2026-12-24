@@ -119,6 +119,12 @@ def split_sections(lines: list[str]) -> dict[str, list[str]]:
             cur = heading_of(inline.group(1))  # type: ignore[assignment]
             sections.setdefault(cur, []).append(inline.group(2))
             continue
+        # "SKILLS  Python, SQL": an all-caps heading sharing its line with content (table layouts)
+        caps = re.match(r"^([A-Z][A-Z &]{4,30}?)\s+(\S.*)$", ln.strip())
+        if caps and heading_of(caps.group(1)) not in (None, "other") and not heading_of(ln.strip()):
+            cur = heading_of(caps.group(1))  # type: ignore[assignment]
+            sections.setdefault(cur, []).append(caps.group(2))
+            continue
         h = heading_of(ln.strip())
         if h:
             cur = h if h != "other" else "other"
@@ -133,7 +139,7 @@ def split_sections(lines: list[str]) -> dict[str, list[str]]:
 # --------------------------------------------------------------------------------------------
 # Contact
 # --------------------------------------------------------------------------------------------
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+")
 PHONE = re.compile(r"(?<![\w/])(?:\+\s?\d{1,3}[\s-]?)?\(?\d[\d\s().-]{8,16}\d(?![\w/])")
 LINKEDIN = re.compile(r"(?:https?://)?(?:[a-z]{2,3}\.)?linkedin\.com/(?:in|pub)/[\w\-%.]+/?", re.I)
 GITHUB = re.compile(r"(?:https?://)?(?:www\.)?github\.com/[\w\-.]+/?(?![\w/])", re.I)
@@ -243,7 +249,7 @@ TITLE_WORDS = re.compile(
     re.I,
 )
 COMPANY_HINT = re.compile(r"\b(pvt|ltd|llc|inc|corp|corporation|technologies|technology|solutions|systems|labs|software|consulting|services|limited|gmbh|bank|group|infotech|studios)\b", re.I)
-SEP = re.compile(r"\s+at\s+|\s*@\s*|\s+\|\s+|\s+[–—-]\s+|,\s+", re.I)
+SEP = re.compile(r"\s{2,}|\s+at\s+|\s*@\s*|\s+\|\s+|\s+[–—-]\s+|,\s+", re.I)
 
 
 def _is_bullet(s: str) -> bool:
@@ -306,7 +312,14 @@ class _Anchor:
 
 
 def parse_experience(lines: list[str], today: date, warnings: list[dict]) -> tuple[list[dict], list[tuple[int, int]]]:
-    lines = [l.strip() for l in lines]
+    joined: list[str] = []
+    for l in (x.strip() for x in lines):
+        # a wrapped bullet: the continuation starts in lower case
+        if joined and _is_bullet(joined[-1]) and l[:1].islower() and not RANGE.search(l):
+            joined[-1] += " " + l
+        else:
+            joined.append(l)
+    lines = joined
     anchors: list[_Anchor] = []
     for i, ln in enumerate(lines):
         if _is_bullet(ln):
@@ -325,11 +338,15 @@ def parse_experience(lines: list[str], today: date, warnings: list[dict]) -> tup
     consumed: set[int] = set()
     next_anchor_idx = [a.idx for a in anchors[1:]] + [len(lines) + 5]
 
+    def complete(a: _Anchor) -> bool:
+        """The date line already names both title and company, so neighbouring lines are not headers."""
+        return split_title_company([a.remainder])[2]
+
     for k, a in enumerate(anchors):
         header_idx: list[int] = []
         headers: list[str] = []
         for j in (a.idx - 2, a.idx - 1):
-            if j >= 0 and j not in consumed and lines[j] and _short_header(lines[j]) and RANGE.search(lines[j]) is None:
+            if not complete(a) and j >= 0 and j not in consumed and lines[j] and _short_header(lines[j]) and RANGE.search(lines[j]) is None:
                 header_idx.append(j)
                 headers.append(lines[j])
         if a.remainder:
@@ -351,7 +368,7 @@ def parse_experience(lines: list[str], today: date, warnings: list[dict]) -> tup
         # the next entry's own header lines (up to 2 non-bullet lines right before its anchor) are not our body
         j = last_header + 1
         while j < min(stop, len(lines)):
-            if lines[j] and _short_header(lines[j]) and stop - j <= 2 and k + 1 < len(anchors):
+            if lines[j] and _short_header(lines[j]) and stop - j <= 2 and k + 1 < len(anchors) and not complete(anchors[k + 1]):
                 break
             if lines[j]:
                 body.append(re.sub(r"^- ", "", lines[j]))
@@ -434,7 +451,7 @@ def parse_education(lines: list[str], warnings: list[dict]) -> list[dict]:
         for seg in segs:
             core = RANGE.sub("", seg)
             core = SCORE.sub("", core)
-            core = YEAR.sub("", core).strip(" ()-–—:")
+            core = YEAR.sub("", core).strip(" ,()-–—:")
             if not core:
                 continue
             d = DEGREE.search(core)
@@ -499,7 +516,9 @@ def parse_resume(text: str, links: list[str] | None = None, today: date | None =
     today = today or date.today()
     links = links or []
     warnings: list[dict] = []
-    lines = text.split("\n")
+    # No real resume line is this long; the caps keep malformed files from stalling the regexes.
+    lines = [l[:1000] for l in text.split("\n")[:3000]]
+    text = "\n".join(lines)
     sections = split_sections(lines)
 
     hdr = parse_header(sections.get("header", []), text, links, warnings)

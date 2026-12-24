@@ -30,7 +30,7 @@ The model is only asked to fill gaps; the rules result is always returned if Oll
 ## Test
 
 ```bash
-.venv/bin/python -m pytest -q     # 115 tests: parser layouts, API auth/errors, LLM grounding, answer verifier + trap suite
+.venv/bin/python -m pytest -q     # 138 tests: real Word-file regressions, parser layouts, API auth/errors, LLM grounding, answer verifier + trap suite
 ```
 
 ## Grounded screening answers (M3)

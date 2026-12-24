@@ -34,6 +34,8 @@ _BULLETS = "•●▪◦■□▶►➢✓✔–·"
 
 def normalize_text(raw: str) -> str:
     t = raw.replace("\t", "  ").replace("\u00a0", " ").replace("\u200b", "").replace("\r", "\n")
+    # Word/Wingdings bullets come out of PDFs as private-use characters (e.g. U+F0B7)
+    t = re.sub(r"(?m)^\s*[\ue000-\uf8ff]\s*", "• ", t)
     lines = []
     for line in t.split("\n"):
         line = line.rstrip()
@@ -91,7 +93,12 @@ def _docx(data: bytes) -> Extracted:
     for child in body.iterchildren():
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
-            lines.append(Paragraph(child, document).text)
+            para = Paragraph(child, document)
+            style = (para.style.name or "") if para.style is not None else ""
+            numbered = child.pPr is not None and child.pPr.numPr is not None
+            # Word keeps the bullet in the formatting, not in the text: put it back.
+            is_item = bool(para.text.strip()) and (numbered or style.startswith("List"))
+            lines.append(("• " if is_item else "") + para.text)
         elif tag == "tbl":
             for row in Table(child, document).rows:
                 seen: set[int] = set()
